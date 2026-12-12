@@ -81,7 +81,7 @@ class Store {
     J save(J);
     J skill(const std::string &);
     J list(const std::string &q = "", const std::string &scope = "all", const std::string &category = "all",
-           int limit = 50, int offset = 0);
+           int limit = 50, int offset = 0, const std::string &sort = "favorites");
     J scan(const std::vector<std::pair<std::string, fs::path>> &);
     J import_skill(fs::path);
     void toggle(const std::string &, const std::string &, bool);
@@ -92,6 +92,8 @@ class Store {
     void export_zip(const std::string &, fs::path);
     std::string revision(const std::string &, const std::string &);
     J stats();
+    J compact();
+    bool checkpoint();
     uint64_t measure_storage(std::atomic<bool> &);
 
   private:
@@ -99,6 +101,7 @@ class Store {
     double scan_ms = 0;
     std::atomic<uint64_t> storage_bytes{0};
     std::atomic<bool> storage_ready{false};
+    J storage_breakdown = J::object();
 };
 class Models {
   public:
@@ -108,9 +111,11 @@ class Models {
     std::pair<J, std::string> get(const std::string &);
     J save(J);
     J duplicate(const std::string &);
+    void select_default(const std::string &, const std::string &);
     void remove(const std::string &);
-    J request(const J &, const std::string &, const std::string &, const J &body = nullptr);
-    J discover(const std::string &);
+    J request(const J &, const std::string &, const std::string &, const J &body = nullptr,
+              bool allow_list = false);
+    J discover(J draft);
     J complete(const std::string &, const std::string &, const std::string &, int max_tokens = 5000);
     J test(const std::string &);
     J generate(const std::string &, const std::string &, const J &options = J::object());
@@ -121,6 +126,7 @@ class Models {
   private:
     std::mutex request_mutex;
     std::atomic<void *> active{nullptr};
+    std::atomic<unsigned> cancel_epoch{0};
 };
 class Adapters {
   public:

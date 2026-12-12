@@ -76,7 +76,7 @@ int desktop_install_tests() {
         }
         check(rejected, message);
     };
-    for (auto id : {"codex", "claude", "cursor", "harness", "opencode", "kiro"}) {
+    for (auto id : {"codex", "claude", "cursor", "harness", "opencode", "kiro", "antigravity"}) {
         auto choices = agent_install_choices(id, home);
         check(choices.size() == 2 && choices[0]["id"] == "desktop" && choices[1]["id"] == "cli",
               "desktop and CLI products expose separate choices");
@@ -103,6 +103,10 @@ int desktop_install_tests() {
     check(cursor["variant"] == "desktop" &&
               std::find(args.begin(), args.end(), "Anysphere.Cursor") != args.end(),
           "desktop choice installs the desktop package rather than Cursor agent script");
+    auto antigravity = desktop_install_plan("antigravity", home / "Google Antigravity");
+    check(std::find(antigravity["args"].begin(), antigravity["args"].end(), "Google.Antigravity") !=
+          antigravity["args"].end() && antigravity["directory"] == display_path(home / "Google Antigravity"),
+          "Antigravity desktop uses official package with user selected location");
     auto codex = desktop_install_plan("codex", {});
     check(std::find(codex["args"].begin(), codex["args"].end(), "msstore") != codex["args"].end(),
           "Codex uses official Store distribution");

@@ -44,7 +44,7 @@ void Window::shutdown() {
     }
 }
 void Window::open(const std::string &text, int w, int h, HWND parent, bool isModal) {
-    title = text;
+    title = ui_copy(text);
     owner = parent;
     modal = isModal;
     static bool registered = false;
@@ -68,6 +68,10 @@ void Window::open(const std::string &text, int w, int h, HWND parent, bool isMod
     int pw = std::min((int)(w * dpi / 96), aw - 24), ph = std::min((int)(h * dpi / 96), ah - 24);
     minWidth = (LONG)(pw * 96 / dpi);
     minHeight = (LONG)(ph * 96 / dpi);
+    if (!isModal) {
+        minWidth = std::min(minWidth, 1040L);
+        minHeight = std::min(minHeight, 680L);
+    }
     int x = mi.rcWork.left + (aw - pw) / 2, y = mi.rcWork.top + (ah - ph) / 2;
     hwnd = CreateWindowExW(WS_EX_APPWINDOW, L"AgentDock.Native.Window", wide(title).c_str(),
                            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, x, y, pw, ph, parent, nullptr,
@@ -154,7 +158,8 @@ void Window::line(float x1, float y1, float x2, float y2, unsigned c, float weig
     brush->SetColor(color(c));
     dc->DrawLine(D2D1::Point2F(x1, y1), D2D1::Point2F(x2, y2), brush.Get(), weight);
 }
-void Window::text(const std::string &str, Rect r, float size, unsigned c, bool bold, bool wrap, int align) {
+void Window::text(const std::string &str, Rect r, float size, unsigned c, bool bold, bool wrap, int align,
+                  bool verbatim) {
     if (r.right <= r.left || r.bottom <= r.top || str.empty())
         return;
     auto key = std::to_string(size) + (bold ? "b" : "n") + (wrap ? "w" : "n") + std::to_string(align);
@@ -169,11 +174,9 @@ void Window::text(const std::string &str, Rect r, float size, unsigned c, bool b
                                               : DWRITE_TEXT_ALIGNMENT_LEADING);
         format->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
         DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
-        ComPtr<IDWriteInlineObject> ellipsis;
-        dw->CreateEllipsisTrimmingSign(format.Get(), &ellipsis);
-        format->SetTrimming(&trimming, ellipsis.Get());
+        format->SetTrimming(&trimming, nullptr);
     }
-    auto s = wide(str);
+    auto s = wide(verbatim ? str : ui_copy(str));
     brush->SetColor(color(c));
     dc->DrawTextW(s.data(), (UINT32)s.size(), format.Get(), r, brush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
@@ -206,7 +209,29 @@ void Window::icon(const std::string &name, float x, float y, float size, unsigne
                      2.3f);
         return;
     }
-    if (name == "home") {
+    if (name == "workspace") {
+        rr(3, 3, 18, 13, 2); l(8, 21, 16, 21); l(12, 16, 12, 21);
+        l(3, 8, 21, 8); l(8, 8, 8, 16); l(11, 11, 17, 11); l(11, 13.5f, 15, 13.5f);
+    } else if (name == "library") {
+        rr(3, 5, 7, 16, 1.5f); rr(11, 5, 7, 16, 1.5f);
+        l(5, 3, 12, 3); l(20, 7, 22, 20); l(6, 9, 7, 9); l(6, 17, 7, 17);
+        l(14, 9, 15, 9); l(14, 17, 15, 17);
+    } else if (name == "agents") {
+        rr(5, 6, 14, 13, 3); l(12, 3, 12, 6); circle(12, 2, 1);
+        l(2, 10, 2, 15); l(22, 10, 22, 15); l(8, 11, 9, 11); l(15, 11, 16, 11);
+        l(9, 15, 15, 15); l(8, 19, 8, 22); l(16, 19, 16, 22);
+    } else if (name == "servers") {
+        rr(7, 3, 14, 14, 3); l(10, 7, 18, 7); l(10, 11, 15, 11);
+        l(3, 11, 7, 11); l(3, 11, 3, 20); l(3, 20, 13, 20); l(13, 20, 13, 17);
+        circle(3, 7, 1); circle(17.5f, 14, .7f);
+    } else if (name == "wand") {
+        rr(3, 4, 13, 17, 2); l(6, 8, 10, 8); l(6, 12, 9, 12); l(6, 16, 11, 16);
+        l(18, 3, 18, 11); l(14, 7, 22, 7); l(20, 15, 20, 21); l(17, 18, 23, 18);
+    } else if (name == "sliders") {
+        l(3, 6, 8, 6); l(12, 6, 21, 6); circle(10, 6, 2);
+        l(3, 12, 14, 12); l(18, 12, 21, 12); circle(16, 12, 2);
+        l(3, 18, 6, 18); l(10, 18, 21, 18); circle(8, 18, 2);
+    } else if (name == "home") {
         l(3, 10, 12, 3);
         l(12, 3, 21, 10);
         l(5, 9, 5, 21);
@@ -377,7 +402,7 @@ void Window::icon(const std::string &name, float x, float y, float size, unsigne
     }
 }
 void Window::brand(const std::string &key, Rect r) {
-    if (key == "crush" || key == "glm" || key == "doubao" || key == "baidu" || key == "zcode") {
+    if (key == "glm" || key == "antigravity" || key == "zcode") {
         auto &bitmap = bitmaps[key];
         if (!bitmap) {
             auto raw = resource(brand_resources.at(key));
@@ -396,21 +421,17 @@ void Window::brand(const std::string &key, Rect r) {
             hr(dc->CreateBitmapFromWicBitmap(converter.Get(), nullptr, &bitmap));
         }
         auto size = bitmap->GetSize();
-        // The current official Wenxin header contains the symbol and wordmark.
-        // Display its original square symbol without substituting the site's favicon.
-        D2D1_RECT_F source = box(0, 0, key == "baidu" ? size.height : size.width, size.height);
-        if (key == "baidu")
-            size.width = size.height;
         float scale = std::min((r.right - r.left) / size.width, (r.bottom - r.top) / size.height);
         float w = size.width * scale, h = size.height * scale;
         dc->DrawBitmap(bitmap.Get(), box((r.left + r.right - w) / 2, (r.top + r.bottom - h) / 2, w, h), 1,
-                       D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &source);
+                       D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
         return;
     }
     auto it = brand_resources.find(key);
     if (it == brand_resources.end()) {
         rect(r, SOFT, (r.bottom - r.top) * .24f);
-        text(key.empty() ? "API" : key.substr(0, 2), r, (r.bottom - r.top) * .28f, BLUE, true, false, 1);
+        text(key.empty() || key == "custom" ? "API" : key.substr(0, 2), r, (r.bottom - r.top) * .28f, BLUE,
+             true, false, 1);
         return;
     }
     auto &svg = svgs[key];
@@ -450,25 +471,33 @@ void Window::button(const std::string &label, Rect r, std::function<void()> fn, 
     int id = (int)hits.size();
     hit(r, std::move(fn), enabled);
     bool over = id == hover && enabled;
-    unsigned fill = style == 1 ? BLUE : style == 2 ? SOFT : style == 3 ? BG : WHITE;
-    unsigned fg = style == 1 ? WHITE : style == 2 ? BLUE : BODY;
+    unsigned fill = style == 1 ? BLUE : style == 2 ? TINT : style == 3 ? BG : WHITE;
+    unsigned fg = style == 1 ? WHITE : style == 2 ? TEAL : BODY;
     if (style == 4) {
         fill = WHITE;
         fg = RED;
     }
     if (over)
-        fill = style == 1 ? 0x2467DE : style == 4 ? 0xFFF0F2 : 0xE9F1FB;
+        fill = style == 1 ? 0x1D4FD0 : style == 4 ? 0xFFF0F2 : style == 2 ? 0xD8EEEB : 0xF0F4F8;
     if (!enabled) {
         fill = 0xF0F4FA;
         fg = 0xACBACA;
     }
     float h = r.bottom - r.top, w = r.right - r.left;
-    float radius = label.empty() ? h / 2 : std::min(12.f, h * .3f);
-    if (enabled && (style == 0 || style == 1 || style == 2) && h >= 34 && w >= 48)
-        rect(box(r.left, r.top + 2, w, h), style == 1 ? 0xDCE8FF : 0xEAF0F8, radius);
+    float radius = style == 3 ? 5.f : 6.f;
+    bool down = pressed == id && over;
+    if (enabled && style == 1) {
+        auto shadow = r;
+        shadow.top += 1.5f;
+        shadow.bottom += 1.5f;
+        rect(shadow, over ? 0xDCE6F4 : 0xE7EDF5, radius);
+    }
+    if (down) { r.top += 1; r.bottom += 1; }
     if (pressed == id && over)
-        fill = style == 1 ? 0x205CC8 : 0xDDE9F9;
-    rect(r, fill, style == 5 ? 10.f : radius, (style == 0 || style == 5) ? LINE : style == 2 ? 0xD6E5FC : 0);
+        fill = style == 1 ? 0x1944B6 : style == 2 ? 0xC7E4E1 : 0xE3EAF2;
+    rect(r, fill, radius, !enabled ? 0 : (style == 0 || style == 5) ? (over ? 0xBDCCE0 : 0xD9E2ED) : style == 2 ? 0xD7EBE9 : 0);
+    if (enabled && !down && (style == 0 || style == 2))
+        line(r.left + radius, r.top + 1, r.right - radius, r.top + 1, WHITE, .7f);
     float tx = r.left + 14;
     if (!glyph.empty() && !(style == 5 && glyph == "down")) {
         icon(glyph, r.left + (label.empty() ? (r.right - r.left - 18) / 2 : 12),
@@ -491,7 +520,7 @@ void Window::button(const std::string &label, Rect r, std::function<void()> fn, 
         border.top += 3;
         border.right -= 3;
         border.bottom -= 3;
-        dc->DrawRoundedRectangle(D2D1::RoundedRect(border, 12, 12), brush.Get(), 1);
+        dc->DrawRoundedRectangle(D2D1::RoundedRect(border, 3, 3), brush.Get(), 1);
     }
 }
 void Window::caption(bool main) {
@@ -499,7 +528,7 @@ void Window::caption(bool main) {
     line(0, 55.5f, width, 55.5f, LINE, 1);
     if (main) {
         icon("app", 20, 14, 30);
-        text(title.starts_with("AgentDock-QA") ? "AgentDock · 测试" : "AgentDock", box(61, 8, 230, 40), 18,
+        text(title.find("QA") != std::string::npos ? "AgentDock 测试" : "AgentDock", box(61, 8, 230, 40), 18,
              INK, true);
     } else
         text(title, box(22, 6, width - 84, 44), 17, INK, true);
@@ -542,9 +571,9 @@ void Window::paint() {
         dc->BeginDraw();
         dc->SetTransform(D2D1::Matrix3x2F::Identity());
         dc->Clear(color(BG));
-        // Every window reserves a status strip; messages never cover controls or content.
+        // Reserve a quiet notification line without a separate status-bar surface.
         float frameHeight = height;
-        height -= 32;
+        height -= 24;
         try {
             paintedEdits.clear();
             draw();
@@ -557,34 +586,35 @@ void Window::paint() {
             throw;
         }
         height = frameHeight;
-        float statusY = height - 32;
-        rect(box(0, statusY, width, 32), WHITE);
-        line(0, statusY, width, statusY, LINE, 1);
-        float statusX = owner ? 22.f : 232.f;
+        float statusY = height - 24;
+        rect(box(0, statusY, width, 24), WHITE);
+        if (!owner) {
+            rect(box(0, statusY, 200, 24), NAV);
+            line(199.5f, statusY, 199.5f, height, LINE, 1);
+        }
+        float statusX = owner ? 28.f : 228.f;
         if (worker.joinable()) {
-            float phase = float((GetTickCount64() - jobStarted) % 1600) / 1600.f;
-            rect(box(statusX, statusY + 12, 8, 8), BLUE, 4);
-            text(jobLabel + " · " + std::to_string((GetTickCount64() - jobStarted) / 1000) + " 秒",
-                 box(statusX + 20, statusY, width - statusX - 140, 32), 11, BODY);
-            float track = width - statusX;
-            rect(box(statusX + (track - 80) * phase, statusY, 80, 2), BLUE, 1);
+            rect(box(statusX + 1, statusY + 10, 4, 4), BLUE, 2);
+            text(jobLabel + "  " + std::to_string((GetTickCount64() - jobStarted) / 1000) + " 秒",
+                 box(statusX + 14, statusY, width - statusX - 124, 24), 10, MUTED);
             if (cancelJob && !jobLabel.starts_with("安装 ") && !jobLabel.starts_with("卸载 ") &&
                 jobLabel != "生成 Skill 草稿" && jobLabel != "完善 Skill 草稿" &&
                 jobLabel != "正在取消 Skill 草稿") {
                 button(
-                    "取消", box(width - 92, statusY + 3, 70, 26),
+                    "取消", box(width - 82, statusY + 1, 54, 22),
                     [this] {
                         if (cancelJob)
                             cancelJob();
                         jobLabel = jobLabel.find("Skill 草稿") != std::string::npos ? "正在取消 Skill 草稿"
                                                                                     : "正在取消";
                     },
-                    2);
+                    3);
             }
         } else {
-            text(toastUntil > GetTickCount64() ? toast : "就绪",
-                 box(statusX, statusY, width - statusX - 22, 32), 11,
-                 toastUntil > GetTickCount64() ? BODY : MUTED);
+            if (toastUntil > GetTickCount64()) {
+                icon("check", statusX, statusY + 5, 13, GREEN);
+                text(toast, box(statusX + 20, statusY, width - statusX - 44, 24), 10, BODY);
+            }
         }
         HRESULT r = dc->EndDraw();
         HRESULT present = SUCCEEDED(r) ? swap->Present(1, 0) : r;
@@ -615,7 +645,7 @@ void Window::paint() {
         }
     } catch (const std::exception &e) {
         EndPaint(hwnd, &ps);
-        MessageBoxW(hwnd, wide(e.what()).c_str(), L"AgentDock", MB_OK | MB_ICONERROR);
+        OutputDebugStringW(wide(e.what()).c_str());
         return;
     }
     EndPaint(hwnd, &ps);
@@ -733,7 +763,7 @@ void Window::drawPopup() {
         }
         text(item.name,
              box(tx, rowY + (item.note.empty() ? 2 : 0), x + w - tx - 15, item.note.empty() ? 38 : 24), 12,
-             INK, true);
+             INK, true, false, 0, item.literalName);
         if (!item.note.empty())
             text(item.note, box(tx, rowY + 23, x + w - tx - 15, 17), 10, MUTED);
         hit(r, [this, id = item.id] {
@@ -784,17 +814,70 @@ void Window::activity(Rect r) {
         0);
 }
 void Window::notice(const std::string &s) {
-    toast = s;
+    toast = ui_copy(s);
     toastUntil = GetTickCount64() + 4200;
     SetTimer(hwnd, 3, 4300, nullptr);
     invalidate();
 }
+namespace {
+class MessageDialog final : public Window {
+  public:
+    std::string message, heading;
+    bool question = false, accepted = false;
+    void draw() override {
+        caption();
+        rect(box(0, 56, 6, height - 56), question ? TEAL : BLUE);
+        icon(question ? "shield" : "research", 28, 80, 28, question ? TEAL : BLUE);
+        text(heading, box(72, 73, width - 100, 38), 17, INK, true);
+        beginScroll(box(28, 126, width - 56, height - 211));
+        float content = std::max(36.f, (std::ceil(wide(message).size() / std::max(16.f, (width - 60) / 13.f)) + std::count(message.begin(), message.end(), '\n')) * 24.f);
+        text(message, box(28, 126 - scroll, width - 56, content), 13, BODY, false, true);
+        endScroll(content);
+        line(28, height - 68, width - 28, height - 68, LINE, 1);
+        if (question) {
+            button("返回", box(width - 232, height - 51, 92, 36), [this] { close(); }, 0);
+            button("确认", box(width - 128, height - 51, 100, 36), [this] { accepted = true; close(); }, 1);
+        } else {
+            button("复制信息", box(28, height - 51, 106, 36), [this] { clipboard(message); }, 3);
+            button("知道了", box(width - 128, height - 51, 100, 36), [this] { close(); }, 1);
+        }
+    }
+    void key(WPARAM key) override {
+        if (key == VK_ESCAPE || key == VK_RETURN)
+            close();
+    }
+};
+}
+bool message_dialog(HWND owner, const std::string &title, const std::string &message, bool question) {
+    MessageDialog dialog;
+    dialog.message = ui_copy(message);
+    dialog.heading = ui_copy(title);
+    dialog.question = question;
+    int lines = (int)std::ceil(wide(dialog.message).size() / 34.f) +
+                (int)std::count(dialog.message.begin(), dialog.message.end(), '\n');
+    dialog.open(question ? "确认操作" : "操作提示", 520, std::clamp(236 + lines * 24, 284, 440),
+                owner ? owner : GetDesktopWindow(), true);
+    MSG msg{};
+    while (dialog.hwnd) {
+        auto result = GetMessageW(&msg, nullptr, 0, 0);
+        if (result <= 0) {
+            if (result == 0) PostQuitMessage((int)msg.wParam);
+            break;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return dialog.accepted;
+}
 void Window::error(const std::string &s) {
-    MessageBoxW(hwnd, wide(s).c_str(), L"AgentDock", MB_OK | MB_ICONWARNING);
+    auto heading = s.find("401") != std::string::npos ? "连接需要认证"
+                 : s.find("403") != std::string::npos ? "当前连接没有访问权限"
+                 : s.find("429") != std::string::npos ? "服务请求过于频繁"
+                 : "操作未完成";
+    message_dialog(hwnd, heading, s);
 }
 bool Window::confirm(const std::string &t, const std::string &s) {
-    return MessageBoxW(hwnd, wide(s).c_str(), wide(t).c_str(), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) ==
-           IDYES;
+    return message_dialog(hwnd, t, s, true);
 }
 void Window::guard(std::function<void()> fn) {
     try {
@@ -904,18 +987,18 @@ HWND Window::edit(int id, Rect r, const std::string &initial, bool multi, bool s
                             0, 0, 0, 0, hwnd, (HMENU)(INT_PTR)id, GetModuleHandleW(nullptr), nullptr);
         SendMessageW(e, WM_SETFONT, (WPARAM)editFont, TRUE);
         SendMessageW(e, EM_SETLIMITTEXT, multi ? 512 * 1024 : 16384, 0);
-        placeholders[e] = wide(placeholder);
+        placeholders[e] = wide(ui_copy(placeholder));
         SetWindowSubclass(e, editProc, 1, (DWORD_PTR)this);
         SendMessageW(e, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(2, 2));
     }
-    placeholders[e] = wide(placeholder);
+    placeholders[e] = wide(ui_copy(placeholder));
     paintedEdits.insert(e);
     auto visible = clipping ? intersection(r, view) : r;
     if (visible.right <= visible.left || visible.bottom <= visible.top) {
         ShowWindow(e, SW_HIDE);
         return e;
     }
-    rect(r, WHITE, 10, GetFocus() == e ? 0xA6C6F5 : LINE);
+    rect(r, WHITE, 5, GetFocus() == e ? 0xA7B7CA : LINE);
     if (search)
         icon("search", r.left + 11, r.top + (r.bottom - r.top - 16) / 2, 16, MUTED);
     float pad = multi ? 12.f : 10.f;
@@ -1001,8 +1084,8 @@ std::string Window::value(int id) {
         return {};
     int n = GetWindowTextLengthW(it->second);
     std::wstring s(n + 1, 0);
-    GetWindowTextW(it->second, s.data(), n + 1);
-    s.resize(n);
+    int copied = GetWindowTextW(it->second, s.data(), n + 1);
+    s.resize(copied);
     auto r = utf8(s);
     r.erase(std::remove(r.begin(), r.end(), '\r'), r.end());
     return r;
@@ -1391,7 +1474,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l) {
         return 0;
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORSTATIC:
-        SetTextColor((HDC)w, RGB(24, 43, 70));
+        SetTextColor((HDC)w, RGB(29, 43, 61));
         SetBkColor((HDC)w, RGB(255, 255, 255));
         return (LRESULT)GetStockObject(WHITE_BRUSH);
     case WM_TIMER:
@@ -1472,20 +1555,40 @@ void Form::initModelRows() {
 void Form::drawModelTable(Rect r) {
     initModelRows();
     const int pageSize = 3;
-    modelTablePage = std::clamp(modelTablePage, 0, std::max(0, ((int)modelRows.size() - 1) / pageSize));
-    int first = modelTablePage * pageSize, last = std::min(first + pageSize, (int)modelRows.size());
+    auto foldId = [](std::string id) {
+        for (auto &c : id)
+            if (c >= 'A' && c <= 'Z')
+                c = char(c - 'A' + 'a');
+        return id;
+    };
+    auto query = foldId(trim(value(699)));
+    std::vector<int> matches;
+    for (int i = 0; i < (int)modelRows.size(); ++i) {
+        const auto &row = modelRows[i];
+        if (query.empty() || foldId(edits.count(row.control) ? value(row.control) : row.value).find(query) !=
+                                 std::string::npos)
+            matches.push_back(i);
+    }
+    int pages = std::max(1, ((int)matches.size() + pageSize - 1) / pageSize);
+    modelTablePage = std::clamp(modelTablePage, 0, pages - 1);
+    int first = modelTablePage * pageSize, last = std::min(first + pageSize, (int)matches.size());
     for (int i = 0; i < (int)modelRows.size(); ++i)
-        if ((i < first || i >= last) && edits.count(modelRows[i].control))
+        if (edits.count(modelRows[i].control) &&
+            std::find(matches.begin() + first, matches.begin() + last, i) == matches.begin() + last)
             ShowWindow(edits[modelRows[i].control], SW_HIDE);
-    rect(r, WHITE, 10, LINE);
-    rect(box(r.left + 1, r.top + 1, r.right - r.left - 2, 28), 0xF3F7FD, 8);
+    rect(r, WHITE, 6, LINE);
+    rect(box(r.left + 1, r.top + 1, r.right - r.left - 2, 28), 0xF4F7FA, 4);
     text("默认", box(r.left + 12, r.top, 42, 28), 11, MUTED);
     text("模型 ID", box(r.left + 62, r.top, r.right - r.left - 140, 28), 11, MUTED);
+    edit(699, box(r.right - 276, r.top + 1, 204, 26), "", false, false, false, "筛选模型 ID", true);
     text("操作", box(r.right - 58, r.top, 48, 28), 11, MUTED);
     auto selected = get("model");
-    for (int i = first; i < last; ++i) {
+    if (matches.empty())
+        text("没有匹配的模型", box(r.left + 16, r.top + 36, r.right - r.left - 32, 70), 12, MUTED, false, false, 1);
+    for (int index = first; index < last; ++index) {
+        int i = matches[index];
         auto &row = modelRows[i];
-        float y = r.top + 30 + (i - first) * 34;
+        float y = r.top + 30 + (index - first) * 34;
         auto current = edits.count(row.control) ? value(row.control) : row.value;
         bool isDefault = !trim(current).empty() && (current == selected || (selected.empty() && i == 0));
         rect(box(r.left + 22, y + 9, 14, 14), WHITE, 7, 0xBDD0E7);
@@ -1526,6 +1629,7 @@ void Form::drawModelTable(Rect r) {
             initModelRows();
             if (modelRows.size() >= 2000)
                 throw std::runtime_error("最多添加 2000 个模型");
+            value(699, "");
             modelRows.push_back({nextModelControl++, ""});
             modelTablePage = ((int)modelRows.size() - 1) / 3;
             pendingModelFocus = modelRows.back().control;
@@ -1533,7 +1637,7 @@ void Form::drawModelTable(Rect r) {
             invalidate();
         },
         3, "add");
-    if (modelRows.size() > 3) {
+    if (pages > 1) {
         button(
             "", box(r.right - 116, footer, 30, 27),
             [this] {
@@ -1541,7 +1645,7 @@ void Form::drawModelTable(Rect r) {
                 invalidate();
             },
             3, "prev", modelTablePage > 0);
-        text(std::to_string(modelTablePage + 1) + " / " + std::to_string(((int)modelRows.size() + 2) / 3),
+        text(std::to_string(modelTablePage + 1) + " / " + std::to_string(pages),
              box(r.right - 84, footer, 44, 27), 10, MUTED, false, false, 1);
         button(
             "", box(r.right - 38, footer, 30, 27),
@@ -1549,7 +1653,7 @@ void Form::drawModelTable(Rect r) {
                 ++modelTablePage;
                 invalidate();
             },
-            3, "next", last < (int)modelRows.size());
+            3, "next", modelTablePage + 1 < pages);
     }
 }
 std::string Form::get(const std::string &key) {
@@ -1609,9 +1713,17 @@ void Form::draw() {
                     section = (int)i;
                     invalidate();
                 },
-                section == (int)i ? 2 : 3);
+                3);
+        line(28, y + 32, width - 28, y + 32, LINE, 1);
+        line(40 + section * 126.f, y + 32, 132 + section * 126.f, y + 32, BLUE, 2);
         y += 42;
     }
+    for (auto &action : actions)
+        if (action.placement == 1) {
+            auto fn = action.fn;
+            button(action.label, box(width - 132, 78, 104, 34), [this, fn] { if (fn) fn(*this); },
+                   3, "", action.enabled && !busy());
+        }
     float footer = height - 118;
     if (importChoices) {
         auto select = [this](bool folder) {
@@ -1628,7 +1740,7 @@ void Form::draw() {
         button(
             "选择 SKILL.md", box(60 + tileWidth, y + 62, tileWidth - 32, 34), [select] { select(false); }, 0);
     } else if (!fields.empty())
-        rect(box(16, y - 12, width - 32, footer - y + 12), WHITE, 14, LINE);
+        line(28, y - 10, width - 28, y - 10, LINE, 1);
     y += 6;
     float start = y, rowHeight = 0;
     int col = 0;
@@ -1637,10 +1749,13 @@ void Form::draw() {
         if (f.section == -1 || (!sections.empty() && f.section != section)) {
             if (edits.count(200 + (int)i))
                 ShowWindow(edits[200 + (int)i], SW_HIDE);
-            if (f.modelTable)
+            if (f.modelTable) {
+                if (edits.count(699))
+                    ShowWindow(edits[699], SW_HIDE);
                 for (auto &row : modelRows)
                     if (edits.count(row.control))
                         ShowWindow(edits[row.control], SW_HIDE);
+            }
             continue;
         }
         bool grid = columns == 2;
@@ -1675,6 +1790,13 @@ void Form::draw() {
         Rect r;
         if (grid || f.multi) {
             text(f.label, box(fx, fy, fw, 22), 12, BODY, true);
+            if (f.modelTable)
+                for (auto &action : actions)
+                    if (action.placement == 2) {
+                        auto fn = action.fn;
+                        button(action.label, box(fx + fw - 104, fy - 4, 104, 28),
+                               [this, fn] { if (fn) fn(*this); }, 2, "scan", action.enabled && !busy());
+                    }
             fy += 24;
             r = box(fx, fy, fw,
                     f.multi ? (f.height > 36 ? f.height : std::max(72.f, footer - fy - 16)) : f.height);
@@ -1746,6 +1868,7 @@ void Form::draw() {
     line(0, height - 66, width, height - 66, LINE, 1);
     float x = width - 24;
     for (auto it = actions.rbegin(); it != actions.rend(); ++it) {
+        if (it->placement != 0) continue;
         float w = std::max(88.f, 32.f + wide(it->label).size() * 12.f);
         x -= w;
         auto fn = it->fn;
@@ -1761,9 +1884,20 @@ void Form::draw() {
     ready = true;
 }
 void Form::changed(int id) {
+    if (id == 699) {
+        modelTablePage = 0;
+        invalidate();
+        return;
+    }
     for (auto &row : modelRows)
         if (row.control == id) {
+            // A native edit can notify its parent before CreateWindowEx returns its HWND.
+            auto control = edits.find(id);
+            if (control == edits.end() || !control->second)
+                return;
             auto next = value(id);
+            if (next == row.value)
+                return;
             if (get("model") == row.value)
                 set("model", next);
             row.value = next;

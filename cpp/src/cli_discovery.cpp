@@ -80,6 +80,7 @@ std::vector<fs::path> searchDirectories() {
         add((local / "pnpm").wstring());
         add((local / "Programs/OpenAI/Codex/bin").wstring());
         add((local / "cursor-agent").wstring());
+        add((local / "agy/bin").wstring());
         add((local / "qwen-code/bin").wstring());
     }
     if (!env("QWEN_INSTALL_ROOT").empty())

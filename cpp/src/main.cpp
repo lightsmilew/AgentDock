@@ -71,7 +71,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             CoUninitialize();
         return 0;
     } catch (const std::exception &e) {
-        MessageBoxW(nullptr, wide(e.what()).c_str(), L"AgentDock 启动失败", MB_OK | MB_ICONERROR);
+        message_dialog(nullptr, "AgentDock 启动失败", e.what());
         if (mutex)
             CloseHandle(mutex);
         if (showEvent)

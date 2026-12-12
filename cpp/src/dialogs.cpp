@@ -1,9 +1,46 @@
 #include "skill_category.hpp"
 #include "ui.hpp"
 #include <algorithm>
+#include <set>
 #include <sstream>
 
 namespace ad {
+void App::storageDialog() {
+    class StorageDialog final : public Window {
+      public:
+        J groups;
+        uint64_t total = 0;
+        std::string directory;
+        void draw() override {
+            caption();
+            text("总占用", box(28, 76, 140, 34), 13, BODY);
+            text(ui_bytes(total), box(width - 220, 70, 192, 46), 26, TEAL, true, false, 2);
+            line(28, 124, width - 28, 124, LINE, 1);
+            const std::vector<std::pair<std::string, std::string>> labels = {
+                {"database", "数据库与索引"}, {"journal", "事务日志与共享内存"}, {"resources", "Skill 附件"},
+                {"backups", "配置备份"}, {"jobs", "安装日志"}, {"other", "其他本地文件"}};
+            float y = 132;
+            for (auto &[key, label] : labels) {
+                text(label, box(28, y, width - 220, 38), 13, BODY);
+                text(ui_bytes(groups.value(key, 0ull)), box(width - 192, y, 164, 38), 13, INK, true, false, 2);
+                y += 40;
+                line(28, y, width - 28, y, LINE, 1);
+            }
+            text("整理空间仅回收数据库空页与日志  Skill 历史和备份保留",
+                 box(28, y + 10, width - 56, 42), 11, MUTED, false, true);
+            button("打开目录", box(28, height - 52, 112, 36), [this] { browse(directory); }, 0, "folder");
+            button("关闭", box(width - 128, height - 52, 100, 36), [this] { close(); }, 1);
+        }
+        void key(WPARAM key) override { if (key == VK_ESCAPE) close(); }
+    };
+    auto f = std::make_unique<StorageDialog>();
+    f->groups = stats.value("storage_breakdown", J::object());
+    f->total = stats.value("data_bytes", 0ull);
+    f->directory = display_path(store.root);
+    auto &dialog = *f;
+    dialogs.push_back(std::move(f));
+    dialog.open("本地存储", 600, 520, hwnd, true);
+}
 void App::generationSettings() {
     Field language{"language", "输出语言", generationOptions.value("language", "zh")};
     language.options = {{"zh", "中文"}, {"en", "English"}};
@@ -46,7 +83,7 @@ void App::qualityDialog() {
     if (report["suggestions"].empty())
         findings += "未发现基础结构问题。仍需结合实际任务检查事实、工具和步骤是否正确。";
     auto &f =
-        form("Skill 质量检查", 780, 600, {{"report", "检查结果与改进建议", findings, "", true, false, true}});
+        form("Skill 质量检查", 780, 600, {{"report", "检查结果与改进建议", ui_copy(findings), "", true, false, true}});
     f.help = "本地启发式检查，无模型调用。建议用于发现遗漏，短描述或短正文不等于无效 Skill。";
     f.actions = {{"关闭", [](Form &f) { f.close(); }, 0},
                  {"完善当前草稿",
@@ -326,6 +363,7 @@ void App::agentDialog(const std::string &id) {
         return;
     }
     expandedAgent = id;
+    agentPrograms = false;
     loadAgentState(id);
     agentPreview = J();
     agentProvider.clear();
@@ -335,7 +373,7 @@ void App::agentDialog(const std::string &id) {
     agentCandidateOffset = 0;
     agentConfiguredOffset = 0;
     agentQuery.clear();
-    value(100, "");
+    value(90, "");
     int index = 0;
     for (auto &a : agents) {
         if (a["id"] == id)
@@ -343,7 +381,7 @@ void App::agentDialog(const std::string &id) {
         if (!detectedOnly || a["detected"].get<bool>())
             ++index;
     }
-    scroll = index * 108.f;
+    scroll = index * 88.f;
     invalidate();
 }
 void App::installationAction(const std::string &id, bool remove) {
@@ -497,7 +535,7 @@ void App::installationAction(const std::string &id, bool remove) {
     }
     if (remove && initialPlan.value("method", "") == "verified-removal") {
         Field full{"thorough", "彻底清理用户数据", "false",
-                   "清除配置、凭据、历史、缓存和 Skill；保留项目与工作树。"};
+                   id == "antigravity" ? "清除专属配置历史与缓存 共用 Skill 目录保留" : "清除配置、凭据、历史、缓存和 Skill；保留项目与工作树。"};
         full.checkbox = true;
         Field preview{"paths", "本次卸载范围", "", "", true, false, true};
         preview.height = 220;
@@ -586,7 +624,7 @@ void App::providerDialog(const std::string &vendor, const std::string &id) {
                                                                         : "bearer")};
     auth.options = {{"bearer", "Authorization · Bearer"},
                     {"x-api-key", "x-api-key · Anthropic"},
-                    {"api-key", "api-key · Azure"}};
+                    {"api-key", "api-key"}};
     Field token{"token_field", "输出上限字段",
                 p.value("token_field", vendor == "openai" ? "max_completion_tokens" : "max_tokens")};
     token.options = {{"max_tokens", "max_tokens"},
@@ -598,11 +636,11 @@ void App::providerDialog(const std::string &vendor, const std::string &id) {
     std::string modelLines;
     for (auto &m : ids)
         modelLines += m.get<std::string>() + "\n";
-    Field list{"models", "模型列表", modelLines, "填写多个模型 ID，或点击“保存并获取模型”读取服务端列表。",
+    Field list{"models", "模型列表", modelLines, "填写模型 ID，或从 /models 获取后再保存。",
                true};
     list.fullWidth = true;
     list.modelTable = true;
-    list.height = 164;
+    list.height = 182;
     Field apiKey{"api_key", "API Key",
                  "",        !id.empty() && p.value("has_key", false) ? "留空保留已有密钥" : "可选，加密保存",
                  false,     true};
@@ -610,24 +648,25 @@ void App::providerDialog(const std::string &vendor, const std::string &id) {
     environment.section = 1;
     auth.section = 1;
     token.section = 1;
-    Field context{"context_window", "上下文上限（tokens）", std::to_string(p.value("context_window", 0)),
-                  "0 表示未指定；Kimi 自定义模型必填"};
-    context.section = 1;
+    Field modelsPath{"models_path", "模型列表路径", p.value("models_path", ""),
+                     "留空使用 Base URL + /models；/ 开头则相对于主机"};
+    modelsPath.section = 1;
+    modelsPath.fullWidth = true;
     Field endpoint{"base_url", "Base URL", p.value("base_url", ""), "API 基础地址"};
     endpoint.fullWidth = true;
     std::vector<Field> fields = {{"name", "连接名称", p.value("name", "")},
                                  protocol,
                                  endpoint,
+                                 apiKey,
                                  list,
                                  {"model", "默认模型 ID", p.value("model", ""), "留空使用列表第一项"},
-                                 apiKey,
                                  environment,
                                  auth,
                                  token,
-                                 context};
-    auto &f = form(id.empty() ? "添加模型连接" : "编辑模型连接", 840, 800, fields);
+                                 modelsPath};
+    auto &f = form(id.empty() ? "添加模型连接" : "编辑模型连接", 800, 750, fields);
     f.columns = 2;
-    f.sections = {"连接与模型", "高级认证"};
+    f.sections = {"连接设置", "高级设置"};
     for (auto &field : f.fields)
         if (field.key == "model")
             field.section = -1;
@@ -637,7 +676,7 @@ void App::providerDialog(const std::string &vendor, const std::string &id) {
     f.brandName = vendor;
     f.subtitle = p.value("name", vendor);
     f.help = "HTTPS 远程服务；本地模型允许 HTTP。更换服务主机时会清除旧密钥。";
-    auto collect = [vendor, id](Form &f) {
+    auto collect = [vendor, id, context = p.value("context_window", 0)](Form &f) {
         J data = {{"name", f.get("name")},
                   {"vendor", vendor},
                   {"base_url", f.get("base_url")},
@@ -646,12 +685,10 @@ void App::providerDialog(const std::string &vendor, const std::string &id) {
                   {"key_env", f.get("key_env")},
                   {"api_key", f.get("api_key")},
                   {"auth", f.get("auth")},
-                  {"token_field", f.get("token_field")}};
+                  {"token_field", f.get("token_field")},
+                  {"models_path", f.get("models_path")}};
         J ids = J::array();
-        auto context = trim(f.get("context_window"));
-        if (!context.empty() && context.find_first_not_of("0123456789") != std::string::npos)
-            throw std::runtime_error("上下文上限必须为整数");
-        data["context_window"] = context.empty() ? 0 : std::stoi(context);
+        data["context_window"] = context;
         std::istringstream lines(f.get("models"));
         std::string line;
         while (std::getline(lines, line))
@@ -686,49 +723,48 @@ void App::providerDialog(const std::string &vendor, const std::string &id) {
                 f.notice("已清除本工具保存的密钥");
             }
         };
-    f.actions.push_back({"保存并获取模型", {}, 0});
-    // New connections retain their generated ID for subsequent save/discover operations.
-    auto savedId = std::make_shared<std::string>(id);
-    f.actions.back().fn = [this, collect, savedId, baseline](Form &f) {
-        auto data = collect(f);
-        if (!savedId->empty())
-            data["id"] = *savedId;
-        auto saved = models.save(data);
-        *savedId = saved["id"];
-        f.set("api_key", "");
-        *baseline = collect(f);
-        f.dirty = false;
-        refresh();
-        auto id = *savedId;
-        f.job([this, id] { return models.discover(id); },
-              [this, &f, id, baseline, collect](J rows) {
-                  auto [p, key] = models.get(id);
-                  SecureZeroMemory(key.data(), key.size());
-                  J merged = p.value("models", J::array());
-                  for (auto &name : rows)
-                      if (std::find(merged.begin(), merged.end(), name) == merged.end())
-                          merged.push_back(name);
-                  p["models"] = merged;
-                  if (p.value("model", "").empty() && !merged.empty())
-                      p["model"] = merged[0];
-                  auto saved = models.save(p);
-                  std::string lines;
-                  for (auto &name : merged)
-                      lines += name.get<std::string>() + "\n";
-                  f.set("models", lines);
-                  f.set("model", saved["model"]);
-                  *baseline = collect(f);
-                  f.dirty = false;
-                  refresh();
-                  f.notice("已获取并保存 " + std::to_string(rows.size()) + " 个模型，列表已在当前窗口更新");
-              },
-              "获取模型列表");
-    };
+    f.actions.push_back({"获取模型", [this, collect](Form &f) {
+        auto fingerprint = [](Form &form) {
+            return sha(J::array({form.get("base_url"), form.get("models_path"), form.get("protocol"),
+                                 form.get("auth"), form.get("api_key"), form.get("key_env")}).dump());
+        };
+        auto connection = fingerprint(f);
+        f.job([this, data = collect(f)]() mutable { return models.discover(std::move(data)); },
+              [&f, fingerprint, connection](J rows) {
+                  if (fingerprint(f) != connection) {
+                      f.notice("连接设置已更改，请重新获取模型");
+                      return;
+                  }
+                  auto existing = f.get("models");
+                  std::istringstream input(existing);
+                  std::set<std::string> seen;
+                  std::string line;
+                  while (std::getline(input, line))
+                      seen.insert(line);
+                  auto selected = f.get("model");
+                  if (!selected.empty())
+                      seen.insert(selected);
+                  size_t added = 0;
+                  for (auto &item : rows) {
+                      if (seen.size() >= 2000)
+                          break;
+                      auto &name = item.get_ref<const std::string &>();
+                      if (seen.insert(name).second) {
+                          existing += name + "\n";
+                          ++added;
+                      }
+                  }
+                  if (added) {
+                      f.set("models", existing);
+                      f.dirty = true;
+                  }
+                  f.notice("获取 " + std::to_string(rows.size()) + " 个模型，新增 " +
+                           std::to_string(added) + " 个 · 保存后生效");
+              }, "获取模型列表");
+    }, 0});
     f.actions.push_back({"保存",
-                         [this, collect, savedId](Form &f) {
+                         [this, collect](Form &f) {
                              auto data = collect(f);
-                             if (!savedId->empty())
-                                 data["id"] = *savedId;
                              models.save(data);
                              f.set("api_key", "");
                              f.dirty = false;
@@ -737,6 +773,10 @@ void App::providerDialog(const std::string &vendor, const std::string &id) {
                              notice("模型连接已保存");
                          },
                          1});
+    for (auto &action : f.actions) {
+        if (action.label == "官方文档") action.placement = 1;
+        if (action.label == "获取模型") action.placement = 2;
+    }
     f.onChange = [vendor](Form &f, const std::string &key) {
         if (key == "protocol") {
             auto proto = f.get("protocol");

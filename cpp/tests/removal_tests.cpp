@@ -1,6 +1,7 @@
 #include "discovery.hpp"
 #include "official_install.hpp"
 #include "removal.hpp"
+#include "retired_agents.hpp"
 using namespace ad;
 int removal_tests(const fs::path &root) {
     (void)root;
@@ -16,6 +17,23 @@ int removal_tests(const fs::path &root) {
     Store store(base / "data");
     Models models(store);
     Adapters adapters(store, models, home);
+    append_retired_agents(adapters);
+    auto agcli = home / "AppData/Local/agy/bin/agy.exe";
+    atomic_write(agcli, "isolated fixture never execute");
+    atomic_write(home / ".gemini/antigravity-cli/settings.json", "{}");
+    atomic_write(home / ".gemini/config/skills/shared/SKILL.md", "preserve shared skill");
+    atomic_write(home / ".gemini/settings.json", "preserve Gemini settings");
+    auto agremove = removal_files("antigravity", home, agcli, {}, false);
+    check(agremove["files"].size() == 1 && agremove["files"][0]["data"] == false,
+          "Antigravity normal uninstall selects only its confirmed CLI file");
+    execute_removal_files(agremove);
+    check(!fs::exists(agcli) && fs::is_regular_file(home / ".gemini/antigravity-cli/settings.json"),
+          "Antigravity normal uninstall keeps user preferences");
+    execute_removal_files(removal_files("antigravity", home, {}, {}, true));
+    check(!fs::exists(home / ".gemini/antigravity-cli") &&
+          fs::is_regular_file(home / ".gemini/config/skills/shared/SKILL.md") &&
+          fs::is_regular_file(home / ".gemini/settings.json"),
+          "Antigravity full cleanup preserves shared skills and Gemini configuration");
     auto cli = home / "AppData/Local/cursor-agent";
     auto createCursor = [&] {
         atomic_write(cli / "agent.cmd", "@echo off\r\nrem AGENTDOCK_SYNTHETIC_TEST_FIXTURE\r\nexit /b 0\r\n");

@@ -1,6 +1,7 @@
 #include "core.hpp"
 #include <algorithm>
 #include <chrono>
+#include <unordered_set>
 #include <winhttp.h>
 
 namespace ad {
@@ -45,8 +46,28 @@ static std::string authority(const std::string &s) {
     std::transform(h.begin(), h.end(), h.begin(), towlower);
     return std::string(u.secure ? "https:" : "http:") + utf8(h) + ":" + std::to_string(u.port);
 }
+static std::string modelPath(const J &p) {
+    auto route = trim(p.value("models_path", ""));
+    if (route.empty())
+        return "";
+    if (route.size() > 256 || route.back() == '/' || route.find("//") != std::string::npos ||
+        route.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/") !=
+            std::string::npos)
+        throw std::runtime_error("模型列表路径应为 models 或 /api/models，不含主机或查询参数");
+    for (size_t first = route.front() == '/' ? 1 : 0; first < route.size();) {
+        auto end = route.find('/', first);
+        auto segment = route.substr(first, end == std::string::npos ? end : end - first);
+        if (segment == "." || segment == "..")
+            throw std::runtime_error("模型列表路径不能包含 . 或 .. 路径段");
+        if (end == std::string::npos)
+            break;
+        first = end + 1;
+    }
+    return route;
+}
 static J modelIds(const J &p) {
     J ids = J::array();
+    std::unordered_set<std::string> seen;
     if (p.contains("models")) {
         if (!p["models"].is_array() || p["models"].size() > 2000)
             throw std::runtime_error("模型列表最多 2000 项");
@@ -58,15 +79,18 @@ static J modelIds(const J &p) {
                 continue;
             if (value.size() > 400 || value.find_first_of("\r\n") != std::string::npos)
                 throw std::runtime_error("模型 ID 无效");
-            if (std::find(ids.begin(), ids.end(), value) == ids.end())
+            if (seen.insert(value).second)
                 ids.push_back(value);
         }
     }
     auto selected = trim(p.value("model", ""));
     if (selected.size() > 400 || selected.find_first_of("\r\n") != std::string::npos)
         throw std::runtime_error("默认模型 ID 无效");
-    if (!selected.empty() && std::find(ids.begin(), ids.end(), selected) == ids.end())
+    if (!selected.empty() && !seen.contains(selected)) {
+        if (ids.size() >= 2000)
+            throw std::runtime_error("模型列表（含默认项）最多 2000 项");
         ids.insert(ids.begin(), selected);
+    }
     return ids;
 }
 J Models::list() {
@@ -129,6 +153,7 @@ J Models::save(J data) {
            {"status", "untested"},
            {"latency", nullptr}};
     p["revision"] = uuid();
+    p["models_path"] = modelPath(data);
     p["models"] = modelIds(data);
     auto context = data.value("context_window", 0);
     if (context < 0 || context > 100000000)
@@ -179,11 +204,31 @@ void Models::remove(const std::string &id) {
     store.db.run("DELETE FROM providers WHERE id=?", {id});
     store.event("model", "已删除模型连接");
 }
+void Models::select_default(const std::string &id, const std::string &model) {
+    std::lock_guard lock(store.mutex);
+    auto rows = store.db.query("SELECT data FROM providers WHERE id=?", J::array({id}));
+    if (rows.empty())
+        throw std::runtime_error("模型连接不存在");
+    auto data = J::parse(rows[0]["data"].get<std::string>());
+    auto ids = modelIds(data);
+    if (std::find(ids.begin(), ids.end(), model) == ids.end())
+        throw std::runtime_error("请选择当前连接中已有的模型");
+    if (data.value("model", "") == model)
+        return;
+    data["model"] = model;
+    data["revision"] = uuid();
+    data["status"] = "untested";
+    data["latency"] = nullptr;
+    data.erase("tested");
+    store.db.run("UPDATE providers SET data=? WHERE id=?", J::array({data.dump(), id}));
+    store.event("model", "已切换连接默认模型", model);
+}
 void Models::cancel() {
+    ++cancel_epoch;
     if (auto h = active.exchange(nullptr))
         WinHttpCloseHandle(h);
 }
-J Models::request(const J &p, const std::string &key, const std::string &part, const J &body) {
+J Models::request(const J &p, const std::string &key, const std::string &part, const J &body, bool allow_list) {
     std::unique_lock lock(request_mutex, std::try_to_lock);
     if (!lock.owns_lock())
         throw std::runtime_error("已有模型请求进行中");
@@ -201,11 +246,11 @@ J Models::request(const J &p, const std::string &key, const std::string &part, c
                                WINHTTP_NO_PROXY_BYPASS, 0)};
     if (!session.h)
         throw std::runtime_error("无法初始化系统网络服务");
-    WinHttpSetTimeouts(session.h, 10000, 15000, 30000, 90000);
+    WinHttpSetTimeouts(session.h, 10000, 15000, 30000, allow_list ? 20000 : 90000);
     Handle con{WinHttpConnect(session.h, u.host.c_str(), u.port, 0)};
     if (!con.h)
         throw std::runtime_error("无法连接模型服务");
-    auto route = u.route + L"/" + wide(part);
+    auto route = part.starts_with('/') ? wide(part) : u.route + L"/" + wide(part);
     HINTERNET req = WinHttpOpenRequest(con.h, body.is_null() ? L"GET" : L"POST", route.c_str(), nullptr,
                                        WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                        u.secure ? WINHTTP_FLAG_SECURE : 0);
@@ -250,6 +295,9 @@ J Models::request(const J &p, const std::string &key, const std::string &part, c
                         WINHTTP_HEADER_NAME_BY_INDEX, &status, &n, WINHTTP_NO_HEADER_INDEX);
     if (status >= 300 && status < 400)
         throw std::runtime_error("服务返回重定向，请填写最终 API 地址");
+    if (allow_list && (status == 404 || status == 405 || status == 501))
+        throw std::runtime_error("模型列表接口不可用（HTTP " + std::to_string(status) +
+                                 "），请检查列表路径或手动填写模型 ID");
     if (status < 200 || status >= 300) {
         std::string hint = status == 401   ? "密钥无效或未配置"
                            : status == 403 ? "无权限或地域限制"
@@ -271,31 +319,108 @@ J Models::request(const J &p, const std::string &key, const std::string &part, c
         response.append(buf, got);
     }
     auto result = J::parse(response, nullptr, false);
-    if (result.is_discarded() || !result.is_object())
-        throw std::runtime_error("服务未返回有效 JSON 对象，请检查 API 地址");
+    if (!result.is_object() && !(allow_list && result.is_array()))
+        throw std::runtime_error("服务未返回预期的 JSON，请检查 API 地址");
     return result;
 }
-J Models::discover(const std::string &id) {
-    auto [p, key] = get(id);
-    auto r = request(p, key, "models");
+J Models::discover(J draft) {
+    auto epoch = cancel_epoch.load();
+    auto base = endpoint(draft.value("base_url", ""));
+    draft["base_url"] = base;
+    auto route = modelPath(draft);
+    if (route.empty())
+        route = "models";
+    std::string key;
+    if (auto it = draft.find("api_key"); it != draft.end()) {
+        key = std::move(it->get_ref<std::string &>());
+        draft.erase(it);
+    }
+    struct WipeKey {
+        std::string &value;
+        ~WipeKey() { SecureZeroMemory(value.data(), value.size()); }
+    } wipe{key};
+    if (key.empty() && draft.contains("id")) {
+        std::lock_guard lock(store.mutex);
+        auto rows = store.db.query("SELECT secret,data FROM providers WHERE id=?", J::array({draft["id"]}));
+        if (!rows.empty()) {
+            auto previous = J::parse(rows[0]["data"].get<std::string>());
+            if (authority(previous["base_url"]) == authority(base) && rows[0]["secret"].is_string() &&
+                !rows[0]["secret"].get_ref<const std::string &>().empty())
+                key = protect(rows[0]["secret"], true);
+        }
+    }
+    if (key.empty())
+        key = env(trim(draft.value("key_env", "")));
+
     J out = J::array();
-    auto rows = r.value("data", r.value("models", J::array()));
-    if (rows.is_object()) {
-        for (auto it = rows.begin(); it != rows.end() && out.size() < 500; ++it)
-            out.push_back(it.key());
-    } else if (rows.is_array()) {
-        for (auto &row : rows) {
-            if (row.is_object()) {
-                auto name = row.value("id", row.value("name", ""));
-                if (!name.empty())
-                    out.push_back(name);
+    std::unordered_set<std::string> seen, cursors;
+    auto add = [&](const J &value) {
+        if (!value.is_string())
+            return;
+        auto id = trim(value.get<std::string>());
+        if (id.empty() || id.size() > 400 || std::any_of(id.begin(), id.end(), [](unsigned char c) {
+                return c < 0x20 || c == 0x7f;
+            }))
+            return;
+        if (seen.insert(id).second) {
+            if (out.size() == 2000)
+                throw std::runtime_error("服务返回超过 2000 个模型，请手动填写所需模型 ID");
+            out.push_back(std::move(id));
+        }
+    };
+    std::string query;
+    for (int page = 0; page < 20; ++page) {
+        if (cancel_epoch.load() != epoch)
+            throw std::runtime_error("请求已取消");
+        auto result = request(draft, key, route + query, nullptr, true);
+        if (cancel_epoch.load() != epoch)
+            throw std::runtime_error("请求已取消");
+        const J *rows = &result;
+        if (result.is_object()) {
+            auto it = result.find("data");
+            if (it == result.end())
+                it = result.find("models");
+            rows = it == result.end() ? nullptr : &*it;
+        }
+        if (rows && rows->is_array()) {
+            for (auto &row : *rows) {
+                if (row.is_object()) {
+                    auto id = row.find("id");
+                    if (id == row.end())
+                        id = row.find("name");
+                    if (id != row.end())
+                        add(*id);
+                } else
+                    add(row);
             }
-            if (out.size() >= 500)
-                break;
+        } else if (rows && rows->is_object()) {
+            for (auto it = rows->begin(); it != rows->end(); ++it)
+                add(it.key());
+        }
+        if (!result.is_object() || draft.value("protocol", "chat") != "anthropic" ||
+            !result.contains("has_more") || result["has_more"] != true)
+            break;
+        auto last = result.find("last_id");
+        if (page == 19 || last == result.end() || !last->is_string())
+            throw std::runtime_error("模型列表分页超限或缺少分页游标，请手动填写所需模型 ID");
+        auto cursor = last->get<std::string>();
+        if (cursor.empty() || cursor.size() > 400 || !cursors.insert(cursor).second)
+            throw std::runtime_error("模型服务返回了无效或重复的分页游标");
+        query = "?after_id=";
+        for (unsigned char c : cursor) {
+            constexpr char hex[] = "0123456789ABCDEF";
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' ||
+                c == '_' || c == '.' || c == '~')
+                query += char(c);
+            else {
+                query += '%';
+                query += hex[c >> 4];
+                query += hex[c & 15];
+            }
         }
     }
     if (out.empty())
-        throw std::runtime_error("服务未提供模型列表，请手填官方模型 ID");
+        throw std::runtime_error("模型列表为空或格式不受支持，可检查列表路径或手动填写模型 ID");
     return out;
 }
 J Models::payload(const J &p, const std::string &sys, const std::string &prompt, int tokens) {

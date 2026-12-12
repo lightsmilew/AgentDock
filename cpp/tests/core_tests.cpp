@@ -1,8 +1,10 @@
 #include "brands.hpp"
 #include "core.hpp"
 #include "official_install.hpp"
+#include "retired_agents.hpp"
 #include "skill_category.hpp"
 #include "text_scroll.hpp"
+#include "ui_text.hpp"
 #include <iostream>
 #include <thread>
 using namespace ad;
@@ -33,6 +35,7 @@ template <class Fn> static void rejects(Fn f, const char *label) {
 static const std::string CONTENT =
     "---\nname: test-skill\ndescription: \"测试中文搜索与代码审查的可复用工作流程\"\n---\n\n# Test "
     "Skill\n\n1. Read supplied input.\n2. Verify and report the result.\n";
+int storage_tests(const fs::path &);
 int main(int argc, char **argv) {
     bool fixtures = argc == 1 || (argc > 1 && (std::string(argv[1]) == "--verify-official-install" ||
                                                std::string(argv[1]) == "--verify-claude-repair" ||
@@ -323,6 +326,12 @@ int main(int argc, char **argv) {
             Store st(root / "data");
             Models models(st);
             Adapters adapters(st, models, root / "home");
+            J agentIds = J::array();
+            for (auto &entry : adapters.catalog)
+                agentIds.push_back(entry["id"]);
+            check(agentIds == J::array({"codex", "claude", "harness", "cursor", "gemini", "opencode",
+                                        "workbuddy", "zcode", "antigravity"}), "production Agent allowlist");
+            rejects([&] { adapters.item("qwen"); }, "Qwen remains a model service only");
             atomic_write(root / "native-warning.cmd",
                          "@echo off\r\necho harmless notice 1>&2\r\nexit /b 0\r\n");
             run_install_plan({{"tool", pathstr(root / "native-warning.cmd")},
@@ -429,6 +438,7 @@ int main(int argc, char **argv) {
             for (auto &a : adapters.catalog)
                 if (a["id"] == "gemini")
                     a["cli"] = "gemini";
+            append_retired_agents(adapters);
             for (auto id : {"codex", "harness", "gemini", "qwen", "cline", "codebuddy", "copilot", "amp",
                             "opencode", "crush", "factory"}) {
                 auto plan = adapters.installation_plan(id);
@@ -500,6 +510,20 @@ int main(int argc, char **argv) {
                       std::string::npos,
                   "packaged official WorkBuddy mark");
             check(st.list()["total"] == 4, "four templates");
+            check(ui_copy("连接成功：GPT、Claude / Gemini · 已就绪。") == "连接成功 GPT Claude Gemini 已就绪",
+                  "interface copy removes punctuation and normalizes separation");
+            check(ui_bytes(1536) == "2 KB", "UI storage sizes do not use punctuation");
+            auto sorted = st.list("", "all", "all", 100, 0, "name")["items"];
+            auto firstName = sorted[0]["title"].get<std::string>();
+            for (size_t index = 1; index < sorted.size(); ++index) {
+                auto name = sorted[index]["title"].get<std::string>();
+                check(firstName <= name, "Skill title sorting is applied before pagination");
+                firstName = name;
+            }
+            check(st.list("", "all", "all", 1, 1, "name")["items"][0]["id"] == sorted[1]["id"],
+                  "Skill sorting pagination remains stable");
+            rejects([&] { st.list("", "all", "all", 50, 0, "title; DELETE FROM skills"); },
+                    "only supported Skill sort orders reach SQL");
             check(metadata(CONTENT)["name"] == "test-skill", "frontmatter");
             auto sparse = skill_quality(CONTENT);
             check(sparse["valid"] == true && !sparse["suggestions"].empty(),
@@ -630,7 +654,6 @@ int main(int argc, char **argv) {
                   "Harness web profile");
             rejects([&] { adapters.target("workbuddy"); }, "WorkBuddy no guessed CodeBuddy directory");
             check(adapters.target("codebuddy") == root / "home/.codebuddy/skills", "CodeBuddy separate");
-            check(adapters.catalog.size() == 21, "21 tools");
             std::string original =
                 "# Keep comment\nmodel = \"before\" # inline comment\nmodel_provider = "
                 "\"before_provider\"\n\n[projects.\"C:/工作\"]\ntrust_level = \"trusted\"\n";
@@ -710,7 +733,11 @@ int main(int argc, char **argv) {
             rejects([] { Models::extract(J::object(), "chat"); }, "empty response error");
             rejects([&] { models.generate(pid, "bad"); }, "prompt limit");
             auto catalog = resource_json(100);
-            check(catalog["presets"].size() == 31, "31 provider presets");
+            J presetIds = J::array();
+            for (auto &p : catalog["presets"])
+                presetIds.push_back(p["id"]);
+            check(presetIds == J::array({"openai", "anthropic", "gemini", "grok", "deepseek", "kimi", "glm",
+                                         "qwen", "custom"}), "production model preset allowlist and custom API");
             for (auto &p : catalog["presets"])
                 if (!p["base_url"].get<std::string>().empty())
                     endpoint(p["base_url"]);
@@ -722,6 +749,7 @@ int main(int argc, char **argv) {
             passed += adapter_tests(st, models, adapters, root);
             passed += network_tests(models);
             passed += brand_tests();
+            passed += storage_tests(root);
             std::cout << "PASS " << passed << " native assertions\n";
         }
     } catch (const std::exception &e) {

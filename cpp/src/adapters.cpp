@@ -176,6 +176,10 @@ std::vector<std::pair<std::string, fs::path>> Adapters::roots() {
     add("Codex 旧版", home / ".codex/skills");
     add("Codex 系统", home / ".codex/skills/.system");
     add("WorkBuddy 旧版目录", home / ".workbuddy/skills");
+    add("Antigravity CLI", home / ".gemini/antigravity-cli/skills");
+    auto project = store.setting("project");
+    if (project.is_string() && !project.get<std::string>().empty())
+        add("Antigravity IDE 兼容目录", path(project) / ".agent/skills");
     return out;
 }
 static size_t offset(const std::string &s, toml::source_position p) {

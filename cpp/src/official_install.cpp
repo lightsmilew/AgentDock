@@ -295,7 +295,7 @@ J Adapters::installation_plan(const std::string &id, bool remove, const fs::path
         }
     }
     auto current = testing ? fs::path() : executable(id);
-    if (remove && !testing && (id == "cursor" || id == "roo")) {
+    if (remove && !testing && (id == "cursor" || id == "roo" || id == "antigravity")) {
         if (!samePath(home, path(env("USERPROFILE"))) && !current.empty() && !inside(current, home))
             current.clear();
         auto legacy = installation(id);
@@ -305,6 +305,21 @@ J Adapters::installation_plan(const std::string &id, bool remove, const fs::path
         J steps = J::array();
         if (legacy.value("managed", false))
             steps.push_back({{"method", "legacy-owned"}, {"agent", id}});
+        if (id == "antigravity") {
+            auto desktop = desktop_executable(id);
+            bool matched = false;
+            for (auto &record : registered_agents()) {
+                auto selected = path(record.value("paths", J::object()).value("desktop", ""));
+                if (record.value("id", "") == id && !desktop.empty() && !selected.empty() &&
+                    samePath(selected, desktop) && !record.value("uninstall", "").empty()) {
+                    steps.push_back(nativeUninstall(record));
+                    matched = true;
+                    break;
+                }
+            }
+            if (!desktop.empty() && !matched)
+                throw std::runtime_error("未找到此 Antigravity 桌面副本的官方卸载入口 请使用官方安装程序修复卸载记录");
+        }
         if (id == "roo") {
             std::set<std::wstring> roots;
             for (auto &entry : cleanup["files"])
@@ -541,6 +556,11 @@ J Adapters::installation_plan(const std::string &id, bool remove, const fs::path
             args.push_back("3.12");
         }
         plan = command("uv", args, "uv");
+    } else if (id == "antigravity" && !remove) {
+        plan = {{"tool", display_path(ps)},
+                {"args", J::array({"-NoLogo", "-NoProfile", "-Command",
+                          "$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; irm 'https://antigravity.google/cli/install.ps1' | iex"})},
+                {"method", "official-script"}, {"env", J::object()}};
     } else if (id == "cursor" && !remove) {
         auto ps = path(env("SystemRoot")) / "System32/WindowsPowerShell/v1.0/powershell.exe";
         plan = {
@@ -599,7 +619,7 @@ J Adapters::manage_installation(const std::string &id, bool remove, const fs::pa
             execute_removal_files(plan["cleanup"]);
             if (thorough) {
                 auto profile =
-                    store.root / "agent-profiles" / (id == "roo" ? "roo-code-settings.json" : "cursor.json");
+                    store.root / "agent-profiles" / (id == "roo" ? "roo-code-settings.json" : id + ".json");
                 check_path(profile);
                 std::error_code ec;
                 fs::remove(profile, ec);
@@ -607,7 +627,8 @@ J Adapters::manage_installation(const std::string &id, bool remove, const fs::pa
                     throw std::runtime_error("管理器中的 Agent 配置未能清理：" + display_path(profile));
                 store.setting("agent_binding:" + id, nullptr);
                 std::lock_guard lock(store.mutex);
-                store.db.run("UPDATE deployments SET active=0 WHERE agent=?", J::array({id}));
+                if (id != "antigravity")
+                    store.db.run("UPDATE deployments SET active=0 WHERE agent=?", J::array({id}));
             }
             store.setting("agent_location:" + id, nullptr);
             refresh_installed_apps();

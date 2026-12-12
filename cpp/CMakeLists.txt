@@ -32,7 +32,7 @@ set_source_files_properties(app.rc PROPERTIES OBJECT_DEPENDS "${BRAND_ASSETS};${
 target_link_libraries(AgentDock PRIVATE agentdock_core d2d1 d3d11 dxgi dwrite dwmapi comctl32 shlwapi uxtheme windowscodecs)
 target_link_options(AgentDock PRIVATE /MANIFEST:NO)
 add_executable(discovery_fixture tests/discovery_fixture.cpp tests/discovery_fixture.rc)
-add_executable(agentdock_tests tests/core_tests.cpp tests/desktop_install_tests.cpp tests/removal_tests.cpp tests/compatibility_tests.cpp tests/discovery_tests.cpp tests/network_tests.cpp tests/brand_tests.cpp tests/model_state_tests.cpp tests/adapter_tests.cpp app.rc)
+add_executable(agentdock_tests tests/storage_tests.cpp tests/core_tests.cpp tests/desktop_install_tests.cpp tests/removal_tests.cpp tests/compatibility_tests.cpp tests/discovery_tests.cpp tests/network_tests.cpp tests/brand_tests.cpp tests/model_state_tests.cpp tests/adapter_tests.cpp app.rc)
 add_dependencies(agentdock_tests discovery_fixture)
 target_compile_definitions(agentdock_tests PRIVATE BRAND_SOURCE_FILE="${AGENTDOCK_ASSET_DIR}/brands/sources.json")
 target_link_libraries(agentdock_tests PRIVATE agentdock_core ws2_32 d2d1 d3d11 dxgi shlwapi windowscodecs)

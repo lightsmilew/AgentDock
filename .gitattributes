@@ -1,0 +1,2 @@
+# The provenance manifest hashes the exact embedded SVG bytes.
+assets/brands/*.svg -text

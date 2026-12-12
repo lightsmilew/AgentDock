@@ -193,6 +193,17 @@ J Adapters::model_state(const std::string &id) {
                 for (auto key : {"ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
                                  "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL"})
                     add(str(variables, key), "env", file, key);
+            } else if (id == "antigravity") {
+                auto selected = str(doc, "model");
+                add(selected, "Antigravity CLI", file, "默认模型");
+                auto custom = doc.value("customModelsConfig", J::object());
+                if (custom.is_object() && custom.contains("customModels") && custom["customModels"].is_array())
+                    for (auto &m : custom["customModels"])
+                        if (m.is_object()) {
+                            auto label = str(m, "label");
+                            if (label.empty()) label = str(m, "modelName");
+                            if (label != selected) add(label, "Gemini API", file, "自定义模型");
+                        }
             } else if (id == "gemini" || id == "qwen") {
                 add(str(doc.value("model", J::object()), "name"), "", file, "默认模型");
                 if (id == "qwen" && doc.contains("modelProviders") && doc["modelProviders"].is_object())

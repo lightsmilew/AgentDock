@@ -9,7 +9,8 @@ struct Server {
     std::thread thread;
     std::string received;
     uint16_t port = 0;
-    explicit Server(std::string response) {
+    explicit Server(std::string response) : Server(std::vector<std::string>{std::move(response)}) {}
+    explicit Server(std::vector<std::string> responses) {
         listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (listener == INVALID_SOCKET)
             throw std::runtime_error("test socket failed");
@@ -21,34 +22,44 @@ struct Server {
         int len = sizeof addr;
         getsockname(listener, (sockaddr *)&addr, &len);
         port = ntohs(addr.sin_port);
-        thread = std::thread([this, response] {
-            auto client = accept(listener, nullptr, nullptr);
-            if (client == INVALID_SOCKET)
-                return;
-            DWORD timeout = 5000;
-            setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (char *)&timeout, sizeof timeout);
-            char buffer[4096];
-            int n;
-            while ((n = recv(client, buffer, sizeof buffer, 0)) > 0) {
-                received.append(buffer, n);
-                auto split = received.find("\r\n\r\n");
-                if (split != std::string::npos) {
-                    auto length = received.find("Content-Length: ");
-                    size_t count =
-                        length == std::string::npos ? 0 : std::stoull(received.substr(length + 16));
-                    if (received.size() >= split + 4 + count)
-                        break;
+        thread = std::thread([this, responses = std::move(responses)] {
+            for (const auto &response : responses) {
+                fd_set ready;
+                FD_ZERO(&ready);
+                FD_SET(listener, &ready);
+                timeval timeoutAccept{5, 0};
+                if (select(0, &ready, nullptr, nullptr, &timeoutAccept) <= 0)
+                    return;
+                auto client = accept(listener, nullptr, nullptr);
+                if (client == INVALID_SOCKET)
+                    return;
+                DWORD timeout = 5000;
+                setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (char *)&timeout, sizeof timeout);
+                char buffer[4096];
+                int n;
+                std::string request;
+                while ((n = recv(client, buffer, sizeof buffer, 0)) > 0) {
+                    request.append(buffer, n);
+                    auto split = request.find("\r\n\r\n");
+                    if (split != std::string::npos) {
+                        auto length = request.find("Content-Length: ");
+                        size_t count =
+                            length == std::string::npos ? 0 : std::stoull(request.substr(length + 16));
+                        if (request.size() >= split + 4 + count)
+                            break;
+                    }
                 }
+                received += request;
+                size_t sent = 0;
+                while (sent < response.size()) {
+                    int n = send(client, response.data() + sent, (int)(response.size() - sent), 0);
+                    if (n <= 0)
+                        break;
+                    sent += n;
+                }
+                shutdown(client, SD_BOTH);
+                closesocket(client);
             }
-            size_t sent = 0;
-            while (sent < response.size()) {
-                int n = send(client, response.data() + sent, (int)(response.size() - sent), 0);
-                if (n <= 0)
-                    break;
-                sent += n;
-            }
-            shutdown(client, SD_BOTH);
-            closesocket(client);
         });
     }
     void join() {
@@ -128,6 +139,78 @@ int network_tests(Models &models) {
         check(server.received.find("x-api-key: fake-anthropic") != std::string::npos &&
                   server.received.find("anthropic-version: 2023-06-01") != std::string::npos,
               "Anthropic headers");
+    }
+    {
+        Server server(reply({{"data", J::array({{{"id", "model-a"}}, {{"id", "model-a"}},
+                                                 {{"id", nullptr}}, {{"id", "model-b"}}, "model-c"})}}));
+        auto countBefore = models.list().size();
+        auto rows = models.discover({{"base_url", server.base()}, {"protocol", "responses"},
+                                     {"api_key", "draft-key"}});
+        server.join();
+        check(server.received.starts_with("GET /v1/models ") &&
+                  server.received.find("Authorization: Bearer draft-key") != std::string::npos,
+              "standard model discovery is an authenticated GET independent of generation protocol");
+        check(rows == J::array({"model-a", "model-b", "model-c"}), "discover deduplicates valid IDs");
+        check(models.list().size() == countBefore, "unsaved discovery does not create a connection");
+    }
+    {
+        Server server(std::vector<std::string>{
+            reply({{"data", J::array({{{"id", "claude-first"}}})}, {"has_more", true}, {"last_id", "page-1"}}),
+            reply({{"data", J::array({{{"id", "claude-second"}}})}, {"has_more", false}, {"last_id", nullptr}})});
+        auto rows = models.discover({{"base_url", server.base()}, {"protocol", "anthropic"},
+                                     {"models_path", "/gateway/models"}, {"api_key", "draft-claude"}});
+        server.join();
+        check(rows == J::array({"claude-first", "claude-second"}) &&
+                  server.received.starts_with("GET /gateway/models ") &&
+                  server.received.find("GET /gateway/models?after_id=page-1 ") != std::string::npos &&
+                  server.received.find("x-api-key: draft-claude") != std::string::npos,
+              "Claude pagination and same-origin absolute discovery route");
+    }
+    {
+        Server server(reply(J::array({"remote"})));
+        Server differentHost(reply({{"models", J::array({"another"})}}));
+        auto stored = models.save({{"base_url", server.base()}, {"name", "Existing fixture"},
+                                   {"protocol", "chat"}, {"model", "manual"}, {"api_key", "saved-draft-key"},
+                                   {"models_path", "catalog/models"}});
+        check(models.discover(stored) == J::array({"remote"}), "raw array discovery");
+        server.join();
+        check(server.received.starts_with("GET /v1/catalog/models ") &&
+                  server.received.find("Authorization: Bearer saved-draft-key") != std::string::npos,
+              "saved key reused only for same authority");
+        auto changed = stored;
+        changed["base_url"] = differentHost.base();
+        check(models.discover(changed) == J::array({"another"}), "models envelope accepted");
+        differentHost.join();
+        check(differentHost.received.find("saved-draft-key") == std::string::npos,
+              "draft discovery cannot forward stored key to another authority");
+        check(models.get(stored["id"]).first == stored, "discovery preserves existing connection and default");
+        auto switching = stored;
+        switching["models"] = J::array({"manual", "other"});
+        switching["status"] = "connected";
+        models.save(switching);
+        models.select_default(stored["id"], "other");
+        auto [selected, selectedKey] = models.get(stored["id"]);
+        check(selected["model"] == "other" && selected["models"] == switching["models"] &&
+                  selectedKey == "saved-draft-key" && selected["status"] == "untested" &&
+                  selected["revision"] != stored["revision"],
+              "quick default selection preserves the list and stored key and invalidates stale test status");
+        bool unknownModel = false;
+        try {
+            models.select_default(stored["id"], "not-configured");
+        } catch (const std::exception &) {
+            unknownModel = true;
+        }
+        check(unknownModel && models.get(stored["id"]).first["model"] == "other",
+              "quick default selection cannot add unknown model IDs");
+        changed["models_path"] = "//example.com/models";
+        bool rejected = false;
+        try {
+            models.discover(changed);
+        } catch (const std::exception &) {
+            rejected = true;
+        }
+        check(rejected, "cross-origin model-list override refused");
+        models.remove(stored["id"]);
     }
     {
         std::string draft =

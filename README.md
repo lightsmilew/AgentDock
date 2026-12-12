@@ -1,13 +1,14 @@
 # AgentDock
 
-AgentDock 是面向 Windows 的本地 AI 工具管理器，用于集中管理 Skill、Agent 和大模型服务。软件采用白色与浅蓝色界面，支持原生桌面交互，无需浏览器或额外运行库。
+AgentDock 是面向 Windows 的本地 AI 工具管理器，用于集中管理 Skill、Agent 和大模型服务。软件采用以白色为底的蓝青双色布局，支持原生桌面交互，无需浏览器或额外运行库。
 
 ## 主要功能
 
-- **Skill 管理**：分类检索、收藏、导入导出、版本记录，以及用户级和项目级部署。
-- **Agent 管理**：集成 Codex、Claude Code、DeepSeek Harness、Cursor、ZCode 等 21 个适配器，支持安装检测、启动、安装卸载及适配范围内的模型配置。
-- **模型服务**：提供 GPT、Claude、DeepSeek、Grok、Kimi、Qwen、GLM 等 31 个连接预设，支持多模型列表、默认模型、连接测试与自定义 API。
+- **Skill 管理**：分类检索、排序、收藏、导入导出、版本记录，以及用户级和项目级部署。
+- **Agent 管理**：支持 Codex、Claude Code、DeepSeek Harness、Cursor、Gemini CLI、OpenCode、WorkBuddy、ZCode 和 Antigravity，按适配范围提供检测、启动、安装卸载及模型配置。
+- **模型服务**：提供 GPT、Claude、Gemini、Grok、DeepSeek、Kimi、GLM 和 Qwen 预设及自定义 API，支持通过 `/models` 获取模型、筛选模型 ID、设置默认模型和测试连接。
 - **Skill 生成**：通过已配置的模型生成、编辑和完善 Skill，支持草稿保存与质量检查。
+- **本地维护**：增量扫描、内容去重、存储占用明细与数据库空间整理。
 
 ## 界面预览
 

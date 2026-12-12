@@ -6,6 +6,7 @@
 namespace ad {
 namespace {
 const std::map<std::string, std::pair<std::string, std::string>> desktops = {
+    {"antigravity", {"Google.Antigravity", "Antigravity"}},
     {"codex", {"9PLM9XGG6VKS", ""}},
     {"claude", {"Anthropic.Claude", "Claude"}},
     {"cursor", {"Anysphere.Cursor", "cursor"}},

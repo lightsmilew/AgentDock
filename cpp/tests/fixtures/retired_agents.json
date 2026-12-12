@@ -1,0 +1,229 @@
+[
+  {
+    "id": "codebuddy",
+    "name": "CodeBuddy Code",
+    "vendor": "Tencent",
+    "cli": "codebuddy",
+    "skills": ".codebuddy/skills",
+    "project_skills": ".codebuddy/skills",
+    "configs": [
+      ".codebuddy/models.json",
+      ".codebuddy/settings.json"
+    ],
+    "protocols": [
+      "chat",
+      "responses"
+    ],
+    "docs": "https://www.codebuddy.ai/docs/cli/skills",
+    "note": "官方 CodeBuddy CLI 用户级与项目级 Skills。模型在原工具设置中配置。",
+    "model_docs": "https://www.codebuddy.ai/docs/cli/models",
+    "install_docs": "https://www.codebuddy.ai/docs/cli/installation"
+  },
+  {
+    "id": "cline",
+    "name": "Cline",
+    "vendor": "Cline",
+    "cli": "cline",
+    "skills": ".cline/skills",
+    "project_skills": ".cline/skills",
+    "configs": [
+      ".cline/data/settings/providers.json"
+    ],
+    "protocols": [
+      "chat",
+      "responses",
+      "anthropic"
+    ],
+    "docs": "https://docs.cline.bot/customization/skills",
+    "note": "支持用户级与项目级 Skills；模型由 Cline 设置管理。",
+    "model_docs": "https://docs.cline.bot/getting-started/config",
+    "install_docs": "https://docs.cline.bot/getting-started/installing-cline"
+  },
+  {
+    "id": "windsurf",
+    "name": "Windsurf",
+    "vendor": "Cognition",
+    "cli": "windsurf",
+    "skills": ".codeium/windsurf/skills",
+    "project_skills": ".windsurf/skills",
+    "configs": [],
+    "protocols": [],
+    "docs": "https://docs.devin.ai/desktop/cascade/skills",
+    "note": "Cascade Skills；模型由 Windsurf 官方设置管理。",
+    "model_docs": "https://docs.devin.ai/desktop/models",
+    "install_docs": "https://devin.ai/download"
+  },
+  {
+    "id": "qwen",
+    "name": "Qwen Code",
+    "vendor": "Alibaba",
+    "cli": "qwen",
+    "skills": ".qwen/skills",
+    "project_skills": ".qwen/skills",
+    "configs": [
+      ".qwen/settings.json"
+    ],
+    "protocols": [
+      "chat",
+      "responses"
+    ],
+    "docs": "https://qwenlm.github.io/qwen-code-docs/en/users/features/skills/",
+    "note": "原生用户级与项目级 Skills；QWEN_SKILL_ROOT 是调用时的 Skill 路径变量，不是管理器的路径覆盖设置。",
+    "model_docs": "https://qwenlm.github.io/qwen-code-docs/en/users/configuration/model-providers/",
+    "install_docs": "https://qwenlm.github.io/qwen-code-docs/en/users/quickstart/"
+  },
+  {
+    "id": "kimi",
+    "name": "Kimi CLI",
+    "vendor": "Moonshot",
+    "cli": "kimi",
+    "skills": ".kimi/skills",
+    "project_skills": ".kimi/skills",
+    "configs": [
+      ".kimi/config.toml"
+    ],
+    "protocols": [
+      "chat",
+      "responses",
+      "anthropic"
+    ],
+    "docs": "https://moonshotai.github.io/kimi-cli/en/customization/skills.html",
+    "note": "适配旧版 Python Kimi CLI；该项目已归档。新 Kimi Code CLI 使用独立配置，不能套用旧格式。",
+    "model_docs": "https://github.com/MoonshotAI/kimi-cli/blob/main/docs/en/configuration/providers.md",
+    "install_docs": "https://github.com/MoonshotAI/kimi-cli"
+  },
+  {
+    "id": "copilot",
+    "name": "GitHub Copilot CLI",
+    "vendor": "GitHub",
+    "cli": "copilot",
+    "skills": ".copilot/skills",
+    "project_skills": ".github/skills",
+    "configs": [
+      ".copilot/settings.json"
+    ],
+    "protocols": [
+      "chat",
+      "anthropic"
+    ],
+    "docs": "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills",
+    "note": "支持用户级与仓库级 Skills；模型由 GitHub 账号管理。",
+    "model_docs": "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/use-byok-models",
+    "install_docs": "https://docs.github.com/en/copilot/get-started/cli-quickstart"
+  },
+  {
+    "id": "amp",
+    "name": "Amp",
+    "vendor": "Sourcegraph",
+    "cli": "amp",
+    "skills": ".config/amp/skills",
+    "project_skills": ".agents/skills",
+    "configs": [],
+    "protocols": [],
+    "docs": "https://ampcode.com/docs/customize/skills",
+    "note": "读取 Amp、.agents 与 .claude 技能目录；模型由账号管理。",
+    "model_docs": "https://ampcode.com/docs/customize/model-routing",
+    "install_docs": "https://ampcode.com/news/npm-package-changes"
+  },
+  {
+    "id": "roo",
+    "name": "Roo Code",
+    "vendor": "Roo Code",
+    "cli": "",
+    "skills": ".roo/skills",
+    "project_skills": ".roo/skills",
+    "configs": [],
+    "protocols": [
+      "chat",
+      "anthropic"
+    ],
+    "docs": "https://roocodeinc.github.io/Roo-Code/features/skills/",
+    "note": "支持 .roo/skills 与模式专属技能目录；模型在扩展中设置。",
+    "model_docs": "https://github.com/RooCodeInc/Roo-Code-Docs/blob/main/docs/features/settings-management.md",
+    "install_docs": "https://github.com/RooCodeInc/Roo-Code"
+  },
+  {
+    "id": "factory",
+    "name": "Factory Droid",
+    "vendor": "Factory",
+    "cli": "droid",
+    "skills": ".factory/skills",
+    "project_skills": ".factory/skills",
+    "configs": [
+      ".factory/settings.json"
+    ],
+    "protocols": [
+      "chat",
+      "responses",
+      "anthropic"
+    ],
+    "docs": "https://docs.factory.com/harness/skills",
+    "note": "支持用户级与项目级 Skills；模型在 Droid 配置中设置。",
+    "model_docs": "https://docs.factory.com/model-independence/byok",
+    "install_docs": "https://docs.factory.com/droid-cli/quickstart"
+  },
+  {
+    "id": "openhands",
+    "name": "OpenHands",
+    "vendor": "All Hands AI",
+    "cli": "openhands",
+    "skills": ".openhands/skills",
+    "project_skills": ".openhands/skills",
+    "configs": [
+      ".openhands/agent_settings.json"
+    ],
+    "protocols": [
+      "chat",
+      "anthropic"
+    ],
+    "docs": "https://docs.openhands.dev/overview/skills",
+    "note": "支持 .openhands/skills 与 .agents/skills；模型经 LiteLLM 配置。",
+    "model_docs": "https://docs.openhands.dev/openhands/usage/cli/command-reference",
+    "install_docs": "https://docs.openhands.dev/openhands/usage/cli/installation"
+  },
+  {
+    "id": "kiro",
+    "name": "Kiro",
+    "vendor": "AWS",
+    "cli": "kiro-cli",
+    "skills": ".kiro/skills",
+    "project_skills": ".kiro/skills",
+    "configs": [],
+    "protocols": [],
+    "docs": "https://kiro.dev/docs/skills/",
+    "note": "支持 .kiro/skills 与 skill:// 引用；模型由 Kiro 管理。",
+    "install_docs": "https://kiro.dev/docs/getting-started/installation/"
+  },
+  {
+    "id": "crush",
+    "name": "Crush",
+    "vendor": "Charm",
+    "cli": "crush",
+    "skills": ".config/crush/skills",
+    "project_skills": ".crush/skills",
+    "configs": [
+      ".config/crush/crush.json"
+    ],
+    "protocols": [
+      "chat",
+      "anthropic"
+    ],
+    "docs": "https://github.com/charmbracelet/crush",
+    "note": "读取 Crush、.agents、.claude 与 .cursor 技能目录。",
+    "install_docs": "https://github.com/charmbracelet/crush/blob/main/README.md"
+  },
+  {
+    "id": "trae",
+    "name": "Trae",
+    "vendor": "ByteDance",
+    "cli": "",
+    "skills": "",
+    "project_skills": ".trae/skills",
+    "configs": [],
+    "protocols": [],
+    "docs": "https://docs.trae.ai/ide/skills",
+    "note": "支持项目级 .trae/skills；模型由 Trae 官方设置管理。",
+    "model_docs": "https://docs.trae.cn/ide_models",
+    "install_docs": "https://www.trae.ai/download"
+  }
+]

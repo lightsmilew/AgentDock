@@ -28,8 +28,10 @@ assets/
 4. 新品牌同时更新 `app.rc`、`brands.hpp` 和来源清单；PNG 还需检查 `ui.cpp` 与 `brand_tests.cpp` 的解码分支。
 5. 运行原生测试，核对 SVG 实际解析、渲染颜色和 PNG 解码，更换格式后移除不再引用的旧文件。
 
-Codex / OpenAI、Harness / DeepSeek 当前各保留同内容的逻辑品牌文件，便于独立维护对应资源 ID。这些是显式别名，不是遗留尺寸副本。
+Codex 和 OpenAI 使用相同标记，保留独立资源 ID。Harness 使用官网产品图案的固定品牌蓝版本，与 DeepSeek 模型服务图标分别维护。
 
 `sha256` 始终对应实际编译的文件。`previous_recorded_sha256` 仅保留清单修正前的记录，不作为当前文件校验值，也不假定其就是原始下载文件的哈希。
 
 第三方许可保存在 `cpp/vendor`；来源清单不等同于商标授权。详见 [来源与核查说明](../docs/source-audit.md)。
+
+Antigravity 使用官方站点的 256 像素透明 PNG 以保留完整渐变 官方 SVG 中的遮罩与高斯模糊不属于当前 Direct2D SVG 支持子集 不将其改成纯色替代

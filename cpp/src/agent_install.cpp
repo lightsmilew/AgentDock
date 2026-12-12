@@ -185,6 +185,15 @@ J Adapters::installation(const std::string &id) {
         out["installed"] = out.value("installed", false) || !cleanup["files"].empty();
         out["program_residue"] = !cleanup["files"].empty() && cli.empty() && desktop.empty();
     }
+    if (id == "antigravity") {
+        out["can_uninstall"] = !removal_files(id, home, cli, {}, false)["files"].empty();
+        for (auto &record : registered_agents()) {
+            auto selected = path(record.value("paths", J::object()).value("desktop", ""));
+            if (record.value("id", "") == id && !desktop.empty() && !selected.empty() &&
+                _wcsicmp(selected.c_str(), desktop.c_str()) == 0 && !record.value("uninstall", "").empty())
+                out["can_uninstall"] = true;
+        }
+    }
     if (id == "roo") {
         auto saved = store.setting("agent_location:roo");
         auto extension =
@@ -207,7 +216,7 @@ J Adapters::installation(const std::string &id) {
                  .empty();
         out["program_residue"] = !active && !versions.empty();
     }
-    if (id == "cursor" || id == "roo") {
+    if (id == "cursor" || id == "roo" || id == "antigravity") {
         try {
             auto saved = store.setting("agent_location:roo");
             auto cleanup = removal_files(

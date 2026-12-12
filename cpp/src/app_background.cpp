@@ -54,12 +54,14 @@ void App::requestRefresh(bool searchDisks) {
                     auto backups = adapters.backups();
                     // Publish discovery before measuring a potentially large data directory.
                     publish({{"agents", rows}, {"backups", backups}});
+                    store.checkpoint();
                     store.measure_storage(maintenanceStop);
                     auto summary = store.stats();
                     publish({{"agents", rows},
                              {"backups", backups},
                              {"data_bytes", summary["data_bytes"]},
-                             {"storage_ready", summary["storage_ready"]}});
+                             {"storage_ready", summary["storage_ready"]},
+                             {"storage_breakdown", summary["storage_breakdown"]}});
                     if (deep && !maintenanceStop) {
                         auto found = adapters.search_installations(searchStop);
                         auto cancelled = searchStop.load();
@@ -69,6 +71,7 @@ void App::requestRefresh(bool searchDisks) {
                              {"backups", backups},
                              {"data_bytes", summary["data_bytes"]},
                              {"storage_ready", summary["storage_ready"]},
+                             {"storage_breakdown", summary["storage_breakdown"]},
                              {"search_message", cancelled ? "磁盘搜索已停止，已保留找到的结果"
                                                           : "磁盘搜索完成 · 找到 " +
                                                                 std::to_string(found.size()) + " 个 Agent"}});
@@ -111,7 +114,7 @@ void App::backgroundReady() {
         backupRows = std::move(result["backups"]);
     if (result.value("model_state_id", "") == expandedAgent && result.contains("model_state"))
         agentState = std::move(result["model_state"]);
-    for (auto key : {"data_bytes", "storage_ready"})
+    for (auto key : {"data_bytes", "storage_ready", "storage_breakdown"})
         if (result.contains(key))
             stats[key] = result[key];
     if (result.contains("search_message"))

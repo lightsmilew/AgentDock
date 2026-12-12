@@ -8,6 +8,23 @@ int model_state_tests(Store &store, Models &models, Adapters &adapters, const fs
             throw std::runtime_error(label);
         ++count;
     };
+    auto agfile = adapters.configs("antigravity")[0];
+    atomic_write(agfile, R"({"model":"existing-label","notifications":false,"customModelsConfig":{"customModels":[{"label":"My Gemini","modelName":"gemini-api://generativelanguage.googleapis.com/v1beta/models/test-gemini"}]}})");
+    auto agstate = adapters.model_state("antigravity");
+    check(agstate["models"].size() == 2 && agstate["models"][0]["id"] == "existing-label",
+          "Antigravity reads official CLI default and custom model labels");
+    auto agpreview = adapters.preview_default("antigravity", "My Gemini");
+    adapters.apply(agpreview["ticket"]);
+    auto agconfig = J::parse(read(agfile));
+    check(agconfig["model"] == "My Gemini" && agconfig["notifications"] == false &&
+          agconfig["customModelsConfig"]["customModels"].size() == 1,
+          "Antigravity default patch preserves custom models and unrelated preferences");
+    auto agskills = adapters.target("antigravity", false);
+    check(agskills == agfile.parent_path().parent_path() / "config/skills",
+          "Antigravity uses documented shared global Skill directory");
+    check(adapters.capabilities("antigravity")["default"] == true &&
+          adapters.capabilities("antigravity")["configure"] == false,
+          "Antigravity does not invent OpenAI or Anthropic native protocols");
     auto provider = models.save({{"name", "Multi-model fixture"},
                                  {"vendor", "custom"},
                                  {"base_url", "https://example.org/v1"},

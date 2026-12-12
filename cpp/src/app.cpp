@@ -19,12 +19,12 @@ static std::string timeText(double when) {
     time_t t = (time_t)when;
     tm local{};
     localtime_s(&local, &t);
-    char b[48];
-    strftime(b, sizeof b, "%m-%d %H:%M", &local);
-    return b;
+    auto two = [](int n) { return (n < 10 ? "0" : "") + std::to_string(n); };
+    return two(local.tm_mon + 1) + "月" + two(local.tm_mday) + "日 " + two(local.tm_hour) + "时" +
+           two(local.tm_min) + "分";
 }
 static const char *pages[] = {"工作空间", "Skill 工具库", "Agent 管理", "模型服务", "Skill 生成器", "设置"};
-static const char *glyphs[] = {"home", "skills", "agent", "cloud", "generate", "settings"};
+static const char *glyphs[] = {"workspace", "library", "agents", "servers", "wand", "sliders"};
 void App::start() {
     SetEnvironmentVariableW(L"AGENTDOCK_TEST_SCOPES", store.setting("ui_fixture") == true ? L"1" : nullptr);
     navigationTrace = env("AGENTDOCK_NAV_TRACE");
@@ -49,6 +49,9 @@ void App::start() {
     }
     backupRows = J::array();
     presets = resource_json(100)["presets"];
+    auto sort = store.setting("skill_sort");
+    if (sort.is_string() && (sort == "favorites" || sort == "recent" || sort == "name" || sort == "category"))
+        skillSort = sort;
     refresh();
     open(store.setting("ui_fixture") == true ? "AgentDock-QA · 测试数据" : "AgentDock · 本地管理器", 1220,
          820);
@@ -68,12 +71,23 @@ void App::refresh() {
     if (!globalQuery.empty())
         globalSkills = store.list(globalQuery, "all", "all", 50)["items"];
     providers = models.list();
+    auto supported = [this](const J &connection) {
+        return std::any_of(presets.begin(), presets.end(), [&](const J &preset) {
+            return preset["id"] == connection["vendor"];
+        });
+    };
+    providers.erase(std::remove_if(providers.begin(), providers.end(), [&](const J &p) { return !supported(p); }),
+                    providers.end());
+    if (!genProvider.empty() && std::none_of(providers.begin(), providers.end(), [&](const J &p) {
+            return p["id"] == genProvider;
+        }))
+        genProvider.clear();
     skillRows = store.list(query,
                            scope == 1   ? "managed"
                            : scope == 2 ? "external"
                            : scope == 3 ? "favorites"
                                         : "all",
-                           category, 50, offset);
+                           category, 50, offset, skillSort);
     if (offset > 0 && skillRows["items"].empty()) {
         offset = 0;
         skillRows = store.list(query,
@@ -81,7 +95,7 @@ void App::refresh() {
                                : scope == 2 ? "external"
                                : scope == 3 ? "favorites"
                                             : "all",
-                               category);
+                               category, 50, 0, skillSort);
     }
     invalidate();
     if (hwnd)
@@ -93,6 +107,10 @@ void App::navigate(int p) {
         navigationPaintPending = true;
     }
     dismissPopup();
+    if (globalQuery.empty()) {
+        pageScroll[page] = scroll;
+        pageSelection[page] = selection;
+    }
     if (page == 4) {
         prompt = value(110);
         draft = value(111);
@@ -103,11 +121,11 @@ void App::navigate(int p) {
     }
     hideEdits();
     page = p;
-    scroll = 0;
+    scroll = pageScroll[p];
     scrollMax = 0;
-    selection.clear();
-    if (edits.count(100))
-        value(100, page == 1 ? query : page == 2 ? agentQuery : page == 3 ? modelQuery : "");
+    selection = pageSelection[p];
+    KillTimer(hwnd, 6);
+    value(90, page == 1 ? query : page == 2 ? agentQuery : page == 3 ? modelQuery : "");
     invalidate();
     if (navigationPaintPending) {
         LARGE_INTEGER end{}, frequency{};
@@ -118,30 +136,32 @@ void App::navigate(int p) {
 }
 void App::draw() {
     caption(true);
-    edit(90, box(std::max(290.f, width / 2 - 150), 13, 300, 30), "", false, false, false,
-         "搜索 Skill / Agent / 模型", true);
-    if (!globalQuery.empty())
+    edit(90, box(228, 11, std::min(390.f, width - 420), 34), "", false, false, false,
+         page == 1 ? "搜索 Skill" : page == 2 ? "搜索 Agent" : page == 3 ? "搜索连接或模型" : "搜索 Skill Agent 模型", true);
+    if (!trim(value(90)).empty())
         button(
-            "", box(std::max(290.f, width / 2 - 150) + 308, 13, 30, 30),
+            "", box(228 + std::min(390.f, width - 420) + 6, 13, 30, 30),
             [this] {
                 value(90, "");
                 changed(-2);
                 SetFocus(edits[90]);
             },
             3, "close");
-    rect(box(0, 56, 210, height - 56), WHITE);
-    line(209.5f, 56, 209.5f, height, LINE, 1);
+    rect(box(0, 56, 200, height - 56), NAV);
+    line(199.5f, 56, 199.5f, height, LINE, 1);
     for (int i = 0; i < 6; ++i) {
         float y = i == 5 ? height - 77 : 80 + i * 47;
-        Rect r = box(14, y, 182, 39);
-        if (page == i)
-            rect(r, SOFT, 11);
-        icon(glyphs[i], 29, y + 9, 21, page == i ? BLUE : BODY);
+        Rect r = box(10, y, 180, 39);
+        if (page == i) {
+            rect(box(10, y, 180, 39), WHITE, 6);
+            rect(box(0, y + 10, 3, 19), BLUE, 1);
+        }
+        icon(glyphs[i], 27, y + 8, 23, page == i ? BLUE : BODY);
         text(pages[i], box(62, y, 120, 39), 13, page == i ? BLUE : BODY, page == i);
         hit(r, [this, i] { navigate(i); });
     }
-    text("v1.0.0", box(25, height - 31, 180, 19), 10, MUTED);
-    float x = 242, y = 84, w = width - x - 34;
+    text("AgentDock", box(29, height - 31, 150, 19), 10, MUTED);
+    float x = 228, y = 76, w = width - x - 28;
     if (!globalQuery.empty()) {
         searchResults(x, y, w);
         return;
@@ -153,9 +173,9 @@ void App::draw() {
         button("生成 Skill", box(x + 372, y, 112, 36), [this] { navigate(4); }, 0, "generate");
         overview(x, y + 52, w);
     } else if (page == 1) {
-        button("部署记录", box(width - 366, y, 112, 36), [this] { deploymentDialog(); }, 0);
-        button("导入", box(width - 242, y, 88, 36), [this] { importDialog(); }, 0, "folder");
-        button("新建 Skill", box(width - 140, y, 106, 36), [this] { skillDialog(); }, 1, "add");
+        button("部署记录", box(x + 222, y, 112, 36), [this] { deploymentDialog(); }, 0);
+        button("导入", box(x + 122, y, 88, 36), [this] { importDialog(); }, 0, "folder");
+        button("新建 Skill", box(x, y, 106, 36), [this] { skillDialog(); }, 1, "add");
         skills(x, y, w);
     } else if (page == 2) {
         button(
@@ -163,90 +183,95 @@ void App::draw() {
             [this] { detectionMenu(); }, 0, "scan");
         agentsPage(x, y, w);
     } else if (page == 3) {
-        button("添加连接", box(width - 145, y, 111, 36), [this] { providerDialog(); }, 1, "add");
+        auto addConnection = box(width - 145, y, 111, 36);
+        button("自定义 API", box(width - 270, y, 113, 36), [this] { providerDialog("custom"); }, 0);
+        button("添加连接", addConnection, [this, addConnection] {
+            std::vector<Choice> choices;
+            for (auto &preset : presets)
+                if (preset["id"] != "custom")
+                    choices.push_back({preset["id"], preset["name"], preset["protocol"], preset["id"]});
+            popup(std::move(choices), [this](std::string vendor) { providerDialog(vendor); }, addConnection);
+        }, 1, "add");
         modelsPage(x, y, w);
     } else if (page == 4)
-        generatePage(x, 82, w);
+        generatePage(x, 76, w);
     else
-        settings(x, 82, w);
+        settings(x, 76, w);
 }
+
 void App::overview(float x, float start, float w) {
-    beginScroll(box(x, start, w, height - start - 24));
+    beginScroll(box(x, start, w, height - start - 18));
     float y = start - scroll;
-    float cw = (w - 36) / 4;
     int detected = 0;
     for (auto &a : agents)
-        if (a["detected"].get<bool>())
+        if (a.value("detected", false))
             ++detected;
-    std::string labels[] = {"Skills", "Agent", "模型连接", "本地数据"},
-                values[] = {std::to_string(stats["total"].get<int>()),
-                            std::to_string(detected) + " / " + std::to_string(agents.size()),
-                            std::to_string(providers.size()),
-                            stats.value("storage_ready", false) ? bytes(stats["data_bytes"]) : "统计中"};
+    rect(box(x, y, w, 78), 0xF6F9FD);
+    const std::string labels[] = {"Skill 总数", "已发现 Agent", "模型连接", "本地数据"};
+    const std::string values[] = {std::to_string(stats["total"].get<int>()),
+                                  std::to_string(detected) + " 个",
+                                  std::to_string(providers.size()),
+                                  stats.value("storage_ready", false) ? ui_bytes(stats["data_bytes"]) : "统计中"};
     for (int i = 0; i < 4; ++i) {
-        float xx = x + i * (cw + 12);
-        rect(box(xx, y, cw, 100), WHITE, 13, LINE);
-        icon(glyphs[i == 3 ? 5 : i + 1], xx + 16, y + 17, 20);
-        text(labels[i], box(xx + 47, y + 13, cw - 55, 26), 12, MUTED);
-        text(values[i], box(xx + 18, y + 46, cw - 36, 39), 26, INK, true);
+        float xx = x + i * w / 4;
+        if (i)
+            line(xx, y + 12, xx, y + 65, LINE, 1);
+        text(labels[i], box(xx + 14, y + 7, w / 4 - 28, 24), 11, MUTED);
+        text(values[i], box(xx + 14, y + 32, w / 4 - 28, 36), 25, i % 2 == 0 ? BLUE : TEAL, true);
+        if (i == 3) hit(box(xx, y, w / 4, 76), [this] { storageDialog(); });
     }
-    y += 124;
-    text("Agent", box(x, y, 150, 30), 15, INK, true);
-    button("查看全部", box(x + w - 86, y, 86, 28), [this] { navigate(2); }, 3);
-    y += 43;
-    int cols = w < 880 ? 3 : 4;
-    float aw = (w - 12 * (cols - 1)) / cols;
-    for (int i = 0; i < std::min(8, (int)agents.size()); ++i) {
-        int row = i / cols, col = i % cols;
-        float xx = x + col * (aw + 12), yy = y + row * 87;
-        auto a = agents[i];
-        rect(box(xx, yy, aw, 75), WHITE, 12, LINE);
-        brand(a["id"], box(xx + 15, yy + 17, 39, 39));
-        text(a["name"], box(xx + 66, yy + 12, aw - 78, 27), 12, INK, true);
-        text(a["detected"].get<bool>() ? "已发现" : "尚未检测到", box(xx + 66, yy + 40, aw - 78, 20), 10,
-             a["detected"].get<bool>() ? BLUE : MUTED);
-        hit(box(xx, yy, aw, 75), [this, a] { agentDialog(a["id"]); });
+    y += 88;
+    line(x, y, x + w, y, LINE, 1);
+    y += 18;
+    float left = w * .53f, right = x + left + 24, rw = w - left - 24;
+    line(x + left + 8, y, x + left + 8, y + 470, LINE, 1);
+    text("Agent", box(x + 8, y, 180, 28), 14, INK, true);
+    button("查看全部", box(x + left - 84, y, 78, 28), [this] { navigate(2); }, 3);
+    float listY = y + 38;
+    for (auto &a : agents) {
+        brand(a["id"], box(x + 8, listY + 9, 29, 29));
+        text(a["name"], box(x + 50, listY + 2, left - 160, 43), 12, INK, true);
+        bool ready = a.value("detected", false);
+        rect(box(x + left - 94, listY + 21, 5, 5), ready ? GREEN : 0xBCC9D8, 2);
+        text(ready ? "已发现" : "未安装", box(x + left - 80, listY + 4, 72, 40), 11,
+             ready ? GREEN : MUTED);
+        hit(box(x, listY, left, 49), [this, a] { agentDialog(a["id"]); });
+        listY += 50;
+        line(x + 8, listY, x + left, listY, LINE, 1);
     }
-    y += ((std::min(8, (int)agents.size()) + cols - 1) / cols) * 87 + 14;
-    float left = w * .57f;
-    text("最近 Skill", box(x, y, left, 30), 15, INK, true);
-    text("动态", box(x + left + 20, y, w - left - 20, 30), 15, INK, true);
-    y += 42;
-    rect(box(x, y, left, 236), WHITE, 13, LINE);
-    auto rows = recentRows;
-    int i = 0;
-    for (auto &sk : rows) {
-        float yy = y + 10 + i * 54;
+    text("最近 Skill", box(right, y, rw - 80, 28), 14, INK, true);
+    button("查看全部", box(right + rw - 78, y, 78, 28), [this] { navigate(1); }, 3);
+    float recentY = y + 38;
+    for (auto &sk : recentRows) {
         auto visual = skill_visual(s(sk, "category"));
-        rect(box(x + 12, yy + 8, 30, 32), visual.fill, 9);
-        icon(visual.icon, x + 17, yy + 14, 20, visual.ink);
-        text(sk["title"], box(x + 51, yy, left - 70, 28), 12, INK, true);
-        text(sk["description"], box(x + 51, yy + 25, left - 70, 21), 11, MUTED);
-        hit(box(x, yy, left, 50), [this, sk] { skillDialog(sk["id"]); });
-        ++i;
+        icon(visual.icon, right + 2, recentY + 10, 21, visual.ink);
+        text(sk["title"], box(right + 34, recentY, rw - 40, 28), 12, INK, true);
+        text(sk["description"], box(right + 34, recentY + 26, rw - 40, 22), 11, MUTED);
+        hit(box(right, recentY, rw, 56), [this, sk] { skillDialog(sk["id"]); });
+        recentY += 59;
+        line(right, recentY, right + rw, recentY, LINE, 1);
     }
-    rect(box(x + left + 20, y, w - left - 20, 236), WHITE, 13, LINE);
-    i = 0;
-    for (auto &e : stats["events"]) {
-        if (i >= 4)
+    recentY += 20;
+    text("最近动态", box(right, recentY, rw, 28), 13, INK, true);
+    recentY += 32;
+    int count = 0;
+    for (auto &event : stats["events"]) {
+        if (++count > 3)
             break;
-        float xx = x + left + 36, yy = y + 14 + i * 53;
-        rect(box(xx, yy + 8, 5, 5), BLUE, 2);
-        text(e["title"], box(xx + 18, yy, w - left - 66, 25), 11, BODY);
-        text(timeText(e["created"]), box(xx + 18, yy + 24, w - left - 66, 18), 10, MUTED);
-        ++i;
+        text(event["title"], box(right, recentY, rw - 112, 26), 11, BODY);
+        text(timeText(event["created"]), box(right + rw - 112, recentY, 112, 26), 10, MUTED, false, false, 2);
+        recentY += 34;
     }
-    if (!i)
-        text("暂无操作记录", box(x + left + 40, y + 20, w - left - 60, 40), 12, MUTED);
-    y += 252;
-    endScroll(y - (start - scroll));
+    if (!count)
+        text("暂无操作记录", box(right, recentY, rw, 28), 12, MUTED);
+    float bottom = std::max(listY + 22, recentY + 20);
+    endScroll(bottom - (start - scroll));
 }
 void App::skills(float x, float start, float w) {
-    edit(100, box(x, start, 320, 36), query, false, false, false, "搜索 Skill", true);
     const char *tabs[] = {"全部", "工具库", "已发现", "收藏"};
     for (int i = 0; i < 4; ++i)
         button(
-            tabs[i], box(x + i * 68, start + 46, 62, 32),
+            tabs[i], box(x + i * 68, start + 48, 62, 32),
             [this, i] {
                 scope = i;
                 offset = 0;
@@ -256,7 +281,7 @@ void App::skills(float x, float start, float w) {
             },
             scope == i ? 2 : 3);
     button(
-        category == "all" ? "全部分类" : category, box(x + 288, start + 46, 150, 32),
+        category == "all" ? "全部分类" : category, box(x + 288, start + 48, 150, 32),
         [this] {
             std::vector<Choice> items = {{"all", "全部分类", "", ""}};
             for (auto &c : skillRows["categories"])
@@ -270,21 +295,39 @@ void App::skills(float x, float start, float w) {
             });
         },
         5, "down");
+    const std::map<std::string, std::string> sortNames = {{"favorites", "收藏优先"}, {"recent", "最近更新"},
+                                                        {"name", "按名称排序"}, {"category", "按分类排序"}};
+    auto sortAnchor = box(x + w - 168, start + 48, 168, 32);
+    button(sortNames.at(skillSort), sortAnchor, [this, sortAnchor] {
+        popup({{"favorites", "收藏优先", "", ""}, {"recent", "最近更新", "", ""},
+               {"name", "按名称排序", "", ""}, {"category", "按分类排序", "", ""}},
+              [this](std::string sort) {
+                  skillSort = sort;
+                  store.setting("skill_sort", sort);
+                  offset = 0;
+                  scroll = 0;
+                  selection.clear();
+                  refresh();
+              }, sortAnchor);
+    }, 5, "down");
     float top = start + 94;
+    line(x, top, x + w, top, LINE, 1);
     beginScroll(box(x, top, w, height - top - 86));
     float y = top - scroll;
     for (auto &sk : skillRows["items"]) {
         bool selected = selection == s(sk, "id");
-        rect(box(x, y, w, 84), selected ? 0xF0F6FF : WHITE, 12, selected ? BLUE : LINE);
+        if (selected) {
+            rect(box(x, y, w, 74), 0xEDF4FF);
+            rect(box(x, y + 12, 3, 50), BLUE, 1);
+        }
         auto visual = skill_visual(s(sk, "category"));
-        rect(box(x + 15, y + 19, 43, 43), visual.fill, 12);
-        icon(visual.icon, x + 24, y + 28, 25, visual.ink);
-        text(sk["title"], box(x + 74, y + 10, w - 285, 28), 14, INK, true);
-        text(sk["description"], box(x + 74, y + 38, w - 285, 24), 12, MUTED);
+        icon(visual.icon, x + 16, y + 24, 24, visual.ink);
+        text(sk["title"], box(x + 60, y + 10, w - 352, 28), 14, INK, true);
+        text(sk["description"], box(x + 60, y + 38, w - 352, 24), 12, MUTED);
         text(s(sk, "category") + " · " + (sk["managed"] != 0 ? "工具库" : "外部只读") +
                  (sk["enabled"] == 0 ? " · 已停用" : ""),
              box(x + w - 275, y + 26, 150, 24), 11, MUTED);
-        hit(box(x, y, w - 112, 84), [this, sk] {
+        hit(box(x, y, w - 112, 74), [this, sk] {
             selection = sk["id"];
             invalidate();
         });
@@ -296,10 +339,10 @@ void App::skills(float x, float start, float w) {
             },
             sk["favorite"] != 0 ? 2 : 3, sk["favorite"] != 0 ? "star-fill" : "star");
         button("打开", box(x + w - 65, y + 25, 50, 32), [this, sk] { skillDialog(sk["id"]); }, 3);
-        y += 94;
+        y += 74;
+        line(x + 12, y, x + w, y, LINE, 1);
     }
     if (skillRows["items"].empty()) {
-        rect(box(x, top, w, 220), WHITE, 13, LINE);
         icon("skills", x + w / 2 - 15, top + 41, 30, MUTED);
         text("没有匹配的 Skill", box(x + 20, top + 89, w - 40, 30), 16, INK, true, false, 1);
         text("尝试扫描本机、导入文件夹，或创建新 Skill。", box(x + 20, top + 124, w - 40, 30), 12, MUTED,
@@ -308,11 +351,12 @@ void App::skills(float x, float start, float w) {
     endScroll(y - (top - scroll));
     float fy = height - 68;
     int total = skillRows["total"];
-    text("共 " + std::to_string(total) + " 项 · " + std::to_string(offset / 50 + 1) + " / " +
+    line(x, fy - 12, x + w, fy - 12, LINE, 1);
+    text("共 " + std::to_string(total) + " 项  第 " + std::to_string(offset / 50 + 1) + " 页  共 " +
              std::to_string(std::max(1, (total + 49) / 50)) + " 页",
-         box(x, fy, 185, 34), 11, MUTED);
+         box(x, fy, 200, 34), 11, MUTED);
     button(
-        "", box(x + 184, fy, 32, 32),
+        "", box(x + 206, fy, 32, 32),
         [this] {
             offset = std::max(0, offset - 50);
             scroll = 0;
@@ -321,7 +365,7 @@ void App::skills(float x, float start, float w) {
         },
         0, "prev", offset > 0);
     button(
-        "", box(x + 224, fy, 32, 32),
+        "", box(x + 246, fy, 32, 32),
         [this] {
             offset += 50;
             scroll = 0;
@@ -337,17 +381,17 @@ void App::skills(float x, float start, float w) {
         "编辑", box(x + w - 96, fy, 96, 34), [this] { skillDialog(selection); }, 1, "", !selection.empty());
 }
 void App::agentsPage(float x, float start, float w) {
-    edit(100, box(x, start, 270, 36), agentQuery, false, false, false, "搜索 Agent", true);
     button(
-        detectedOnly ? "仅显示已检测" : "显示全部", box(x + 284, start, 130, 36),
+        detectedOnly ? "仅显示已检测" : "显示全部", box(x, start, 130, 36),
         [this] {
             detectedOnly = !detectedOnly;
             scroll = 0;
             invalidate();
         },
         detectedOnly ? 2 : 0);
-    text(std::to_string(agents.size()) + " 个适配器", box(x + 430, start, 140, 36), 12, MUTED);
+    text(std::to_string(agents.size()) + " 个适配器", box(x + 146, start, 160, 36), 12, MUTED);
     float top = start + 52, y = top - scroll;
+    line(x, top, x + w, top, LINE, 1);
     beginScroll(box(x, top, w, height - top - 24));
     int n = 0;
     for (auto &a : agents) {
@@ -356,11 +400,12 @@ void App::agentsPage(float x, float start, float w) {
         if (!agentQuery.empty() &&
             fold(s(a, "name") + s(a, "vendor")).find(fold(agentQuery)) == std::string::npos)
             continue;
-        rect(box(x, y, w, 96), WHITE, 13, LINE);
-        brand(a["id"], box(x + 18, y + 22, 44, 44));
+        if (expandedAgent == a["id"].get<std::string>())
+            rect(box(x, y, w, 88), 0xF5F8FC);
+        brand(a["id"], box(x + 12, y + 24, 32, 32));
         auto health = a["installation"].value("compatibility", J::object());
-        text(a["name"], box(x + 80, y + 13, 240, 28), 15, INK, true);
-        text(a["status"], box(x + 80, y + 44, 240, 23), 11,
+        text(a["name"], box(x + 60, y + 13, 230, 28), 14, INK, true);
+        text(a["status"], box(x + 60, y + 43, 230, 23), 11,
              !health.value("message", "").empty() ? RED
              : a["detected"].get<bool>()          ? GREEN
                                                   : MUTED);
@@ -369,12 +414,13 @@ void App::agentsPage(float x, float start, float w) {
              : a["native_apply"].get<bool>() ? "配置预览 · 备份 · 应用"
              : s(a, "skills").empty()        ? "官方导入 / 设置"
                                              : "原生 Skill 目录",
-             box(x + 340, y + 15, w - 620, 24), 11, BLUE);
+             box(x + 300, y + 15, w - 580, 24), 11, BODY);
         text(!health.value("message", "").empty() ? health.value("message", "")
              : retainedOnly                       ? "用户配置与 Skill 可在重新安装后继续使用"
              : s(a, "skill_path").empty()         ? s(a, "note")
                                                   : s(a, "skill_path"),
-             box(x + 340, y + 44, w - 620, 25), 11, MUTED);
+             box(x + 300, y + 44, w - 580, 25), 11, MUTED, false, false, 0,
+             health.value("message", "").empty() && !s(a, "skill_path").empty());
         button(
             expandedAgent == a["id"].get<std::string>() ? "收起" : "管理", box(x + w - 94, y + 27, 72, 42),
             [this, a] { agentDialog(a["id"]); }, 0);
@@ -391,9 +437,10 @@ void App::agentsPage(float x, float start, float w) {
                                                                                               : "卸载",
             box(x + w - 170, y + 27, 64, 42), [this, a] { installationAction(a["id"], true); }, 0, "",
             !busy() && install.value("can_uninstall", false));
-        y += 108;
+        y += 88;
         if (expandedAgent == a["id"].get<std::string>())
-            y += agentPanel(x, y, w) + 14;
+            y += agentPanel(x, y, w);
+        line(x, y, x + w, y, LINE, 1);
         ++n;
     }
     if (!n)
@@ -433,19 +480,28 @@ float App::agentPanel(float x, float start, float w) {
     if (health.value("message", "").empty() && !desktopHealth.value("message", "").empty())
         health = desktopHealth;
     bool unhealthy = !health.value("message", "").empty();
-    float programHeight = 64 + paths.size() * 60.f + (unhealthy ? 56 : 0);
-    rect(box(x, start, w, programHeight), WHITE, 13, LINE);
-    text("程序与路径", box(x + 20, start + 14, w - 150, 30), 14, INK, true);
+    line(x, start, x + w, start, LINE, 1);
+    for (int i = 0; i < 2; ++i) {
+        auto r = box(x + 20 + i * 116.f, start + 10, 104, 34);
+        button(i == 0 ? "模型配置" : "程序位置", r, [this, i] {
+            agentPrograms = i == 1;
+            agentPreview = J();
+            invalidate();
+        }, 3);
+        if (agentPrograms == (i == 1))
+            line(r.left + 12, r.bottom + 2, r.right - 12, r.bottom + 2, BLUE, 2);
+    }
     auto docs = a["docs"].get<std::string>();
-    button("官方文档", box(x + w - 120, start + 12, 100, 36), [this, docs] { browse(docs); }, 0);
-    float y = start + 58;
+    button("官方文档", box(x + w - 118, start + 10, 98, 34), [this, docs] { browse(docs); }, 3);
+    float y = start + 60;
+    if (agentPrograms) {
     for (auto &row : paths) {
         text(row.label, box(x + 20, y, w - 250, 20), 11, MUTED);
         auto missing = row.kind == "extension" ? "尚未安装扩展"
                        : row.kind == "host"    ? "未找到 VS Code 命令"
                                                : "尚未安装";
         text(row.value.empty() ? missing : row.value, box(x + 20, y + 22, w - 255, 24), 12,
-             row.value.empty() ? MUTED : BODY);
+             row.value.empty() ? MUTED : BODY, false, false, 0, !row.value.empty());
         if (row.kind == "cli") {
             if (!row.value.empty())
                 button(
@@ -477,21 +533,34 @@ float App::agentPanel(float x, float start, float w) {
         text(health.value("message", ""), box(x + 20, y, w - 40, 48), 11, RED, false, true);
         y += 56;
     }
-    y = start + programHeight + 14;
+    auto skillPath = a.value("skill_path", "");
+    if (!skillPath.empty()) {
+        text("Skill 目录", box(x + 20, y, w - 150, 22), 11, MUTED);
+        text(skillPath, box(x + 20, y + 24, w - 150, 26), 12, BODY, false, false, 0, true);
+        button("打开目录", box(x + w - 120, y + 10, 100, 36), [this, skillPath] { browse(skillPath); }, 0);
+        y += 62;
+    }
+    auto sources = agentState.value("sources", J::array());
+    for (auto &source : sources) {
+        text("模型配置文件", box(x + 20, y, w - 160, 22), 11, MUTED);
+        text(source, box(x + 20, y + 22, w - 160, 26), 11, BODY, false, false, 0, true);
+        button("打开目录", box(x + w - 120, y + 8, 100, 36), [this, source] { browse(display_path(path(source).parent_path())); }, 0);
+        y += 58;
+    }
+    return y + 12 - start;
+    }
     auto warnings = agentState.value("warnings", J::array());
     int last = std::min((int)configured.size(), agentConfiguredOffset + 6);
     bool editable = capability.value("configure", false) || capability.value("default", false);
-    float modelHeight = 16 + 38 + 40 +
-                        (configured.empty() ? (editable ? 40 : 0) : (last - agentConfiguredOffset) * 60.f) +
-                        (configured.size() > 6 ? 40 : 0) + warnings.size() * 44.f + (editable ? 68 : 0) +
-                        (agentPreview.is_object() && agentPreview.contains("content") ? 386 : 0) + 12;
-    rect(box(x, y, w, modelHeight), WHITE, 13, LINE);
-    y += 16;
-    text("模型配置", box(x + 20, y, w - 150, 28), 14, INK, true);
-    button("刷新配置", box(x + w - 120, y - 3, 100, 36), [this] { loadAgentState(expandedAgent); }, 0);
-    y += 38;
-    text(capability.value("note", ""), box(x + 20, y, w - 40, 34), 11, MUTED, false, true);
-    y += 40;
+    button("刷新配置", box(x + w - 120, y, 100, 34), [this] { loadAgentState(expandedAgent); }, 0, "scan");
+    text(capability.value("note", ""), box(x + 20, y, w - 160, 44), 11, MUTED, false, true);
+    y += 56;
+    if (!configured.empty()) {
+        rect(box(x + 20, y, w - 40, 30), 0xF4F7FB);
+        text("模型", box(x + 32, y, w - 400, 30), 11, MUTED);
+        text("用途与服务", box(x + w - 340, y, 200, 30), 11, MUTED);
+        y += 30;
+    }
     if (configured.empty() && editable) {
         text(agentState.value("loading", false) ? "正在读取配置…" : "尚无已配置的模型",
              box(x + 20, y, w - 40, 30), 12, MUTED);
@@ -500,10 +569,9 @@ float App::agentPanel(float x, float start, float w) {
     for (int i = agentConfiguredOffset; i < last; ++i) {
         auto row = configured[i];
         line(x + 20, y, x + w - 20, y, LINE, 1);
-        text(row["id"], box(x + 20, y + 7, w - 360, 24), 13, INK, true);
-        text(row["source"], box(x + 20, y + 31, w - 150, 22), 10, MUTED);
+        text(row["id"], box(x + 32, y + 9, w - 380, 28), 13, INK, true, false, 0, true);
         text(row["role"].get<std::string>() + " · " + row["provider"].get<std::string>(),
-             box(x + w - 330, y + 8, 190, 24), 10, BLUE, false, false, 2);
+             box(x + w - 340, y + 10, 200, 26), 10, BLUE, false, false, 2);
         if (capability.value("default", false))
             button(
                 "设为默认", box(x + w - 122, y + 8, 102, 34),
@@ -513,7 +581,7 @@ float App::agentPanel(float x, float start, float w) {
                     invalidate();
                 },
                 0);
-        y += 60;
+        y += 46;
     }
     if (configured.size() > 6) {
         button(
@@ -553,7 +621,7 @@ float App::agentPanel(float x, float start, float w) {
                 auto value = J::array({p["id"], model}).dump();
                 candidates.push_back({value, model,
                                       p["name"].get<std::string>() + " · " + p["protocol"].get<std::string>(),
-                                      p["vendor"]});
+                                      p["vendor"], true});
                 if (p["id"] == agentProvider && model == agentModel)
                     selectedName = p["name"].get<std::string>() + " · " + model.get<std::string>();
             }
@@ -598,7 +666,7 @@ float App::agentPanel(float x, float start, float w) {
     if (agentPreview.is_object() && agentPreview.contains("content")) {
         text(agentPreview["note"], box(x + 20, y, w - 40, 62), 11, BODY, false, true);
         y += 72;
-        text(agentPreview["path"], box(x + 20, y, w - 40, 24), 11, MUTED);
+        text(agentPreview["path"], box(x + 20, y, w - 40, 24), 11, MUTED, false, false, 0, true);
         y += 34;
         auto textContent = wide(agentPreview["content"]);
         if (textContent.size() > 2400) {
@@ -624,105 +692,99 @@ float App::agentPanel(float x, float start, float w) {
     }
     return y + 12 - start;
 }
+
 void App::modelsPage(float x, float start, float w) {
-    edit(100, box(x, start, 270, 36), modelQuery, false, false, false, "搜索服务商或连接", true);
-    const std::pair<const char *, const char *> tabs[] = {{"all", "全部"},       {"cn", "国内服务"},
-                                                          {"intl", "国际服务"},  {"gateway", "聚合平台"},
-                                                          {"local", "本地服务"}, {"custom", "自定义"}};
-    for (int i = 0; i < 6; ++i) {
-        auto tab = tabs[i];
-        button(
-            tab.second, box(x + i * 100, start + 46, 92, 32),
-            [this, tab] {
-                presetGroup = tab.first;
-                scroll = 0;
-                invalidate();
-            },
-            presetGroup == tab.first ? 2 : 3);
-    }
-    float top = start + 94, y = top - scroll;
-    beginScroll(box(x, top, w, height - top - 24));
-    text("我的连接", box(x, y, w, 28), 15, INK, true);
+    text(std::to_string(providers.size()) + " 个连接", box(x, start, 180, 36), 12, MUTED);
+    float top = start + 52, y = top - scroll;
+    beginScroll(box(x, top, w, height - top - 18));
+    text("我的连接", box(x + 8, y + 2, 180, 30), 13, INK, true);
+    text("点击默认模型即可切换", box(x + 210, y + 2, w - 220, 30), 11, MUTED, false, false, 2);
     y += 38;
-    int num = 0;
+    line(x, y, x + w, y, LINE, 1);
+    int count = 0;
     for (auto &p : providers) {
         if (!modelQuery.empty() &&
-            fold(s(p, "name") + s(p, "vendor") + s(p, "model") + p.value("models", J::array()).dump())
+            fold(s(p, "name") + s(p, "vendor") + p.value("models", J::array()).dump())
                     .find(fold(modelQuery)) == std::string::npos)
             continue;
-        rect(box(x, y, w, 84), WHITE, 13, LINE);
-        brand(p["vendor"], box(x + 17, y + 21, 40, 40));
-        text(p["name"], box(x + 74, y + 10, 225, 26), 14, INK, true);
-        text(s(p, "model").empty() ? "模型列表未填写"
-                                   : s(p, "model") + " · 共 " +
-                                         std::to_string(p.value("models", J::array()).size()) + " 个模型",
-             box(x + 74, y + 40, 225, 23), 11, MUTED);
-        text(s(p, "protocol") + " · " + (p["has_key"].get<bool>() ? "已配置凭据" : "无密钥 / 环境变量"),
-             box(x + 316, y + 12, w - 650, 25), 11, BODY);
-        text(s(p, "status") == "connected" ? "最近连接成功 · " + std::to_string(p.value("latency", 0)) + " ms"
-                                           : "尚未测试",
-             box(x + 316, y + 41, w - 650, 23), 11, s(p, "status") == "connected" ? GREEN : MUTED);
-        button(
-            "测试", box(x + w - 304, y + 26, 62, 32),
-            [this, p] {
-                job([this, p] { return models.test(p["id"]); },
-                    [this](J r) {
-                        refresh();
-                        notice("连接成功 · " + std::to_string(r["latency"].get<int>()) + " ms");
-                    },
-                    "测试模型连接");
-            },
-            2, "", !busy());
-        button(
-            "复制", box(x + w - 232, y + 26, 62, 32),
-            [this, p] {
-                auto copy = models.duplicate(p["id"]);
+        brand(p["vendor"], box(x + 8, y + 24, 30, 30));
+        float labelWidth = std::min(245.f, w - 580);
+        text(p["name"], box(x + 52, y + 10, labelWidth, 26), 13, INK, true);
+        text(p.value("model", "").empty() ? "选择默认模型" : p["model"].get<std::string>(),
+             box(x + 52, y + 38, labelWidth - 24, 26), 11, BLUE, false, false, 0, true);
+        icon("down", x + 52 + labelWidth - 18, y + 44, 13, BLUE);
+        auto anchor = box(x + 48, y + 37, labelWidth + 8, 28);
+        hit(anchor, [this, p, anchor] {
+            std::vector<Choice> items;
+            for (auto &id : p.value("models", J::array()))
+                items.push_back({id, id, id == p["model"] ? "当前默认模型" : "设为连接默认模型", "", true});
+            if (items.empty()) {
+                providerDialog(p["vendor"], p["id"]);
+                return;
+            }
+            popup(std::move(items), [this, p](std::string id) {
+                models.select_default(p["id"], id);
                 refresh();
-                providerDialog(copy["vendor"], copy["id"]);
-                notice("已复制连接配置，请为副本设置凭据");
-            },
-            0);
-        button(
-            "编辑", box(x + w - 158, y + 26, 62, 32), [this, p] { providerDialog(p["vendor"], p["id"]); }, 0);
-        button(
-            "删除", box(x + w - 86, y + 26, 62, 32),
-            [this, p] {
-                if (confirm("删除模型连接", "删除此连接和本工具保存的密钥？已有 Agent 配置不会自动更改。")) {
-                    models.remove(p["id"]);
-                    refresh();
-                }
-            },
-            4);
-        y += 96;
-        ++num;
+                notice("连接默认模型已切换  已有 Agent 配置保持不变");
+            }, anchor);
+        }, !busy());
+        float meta = x + labelWidth + 72;
+        text(s(p, "protocol") + "  " + std::to_string(p.value("models", J::array()).size()) + " 个模型",
+             box(meta, y + 12, w - labelWidth - 400, 24), 11, MUTED);
+        text(s(p, "status") == "connected" ? "可用 " + std::to_string(p.value("latency", 0)) + " ms" : "未测试",
+             box(meta, y + 39, w - labelWidth - 400, 24), 11,
+             s(p, "status") == "connected" ? GREEN : MUTED);
+        button("测试", box(x + w - 274, y + 24, 58, 34), [this, p] {
+            job([this, p] { return models.test(p["id"]); }, [this](J result) {
+                refresh();
+                notice("连接成功 " + std::to_string(result["latency"].get<int>()) + " ms");
+            }, "测试模型连接");
+        }, 2, "", !busy());
+        button("复制", box(x + w - 208, y + 24, 58, 34), [this, p] {
+            auto copy = models.duplicate(p["id"]);
+            refresh();
+            providerDialog(copy["vendor"], copy["id"]);
+            notice("已复制连接配置  请为副本设置凭据");
+        }, 3);
+        button("编辑", box(x + w - 142, y + 24, 58, 34), [this, p] {
+            providerDialog(p["vendor"], p["id"]);
+        }, 0);
+        button("删除", box(x + w - 76, y + 24, 58, 34), [this, p] {
+            if (confirm("删除模型连接", "删除此连接和本工具保存的密钥  已有 Agent 配置不会自动更改")) {
+                models.remove(p["id"]);
+                refresh();
+            }
+        }, 4);
+        y += 82;
+        line(x, y, x + w, y, LINE, 1);
+        ++count;
     }
-    if (!num) {
-        rect(box(x, y, w, 70), WHITE, 13, LINE);
-        text("添加一个连接，用于测试、生成 Skill 和配置 Agent。", box(x + 18, y + 10, w - 36, 50), 12, MUTED);
-        y += 84;
+    if (!count) {
+        text("添加连接后即可生成 Skill 和配置 Agent", box(x + 8, y + 8, w - 16, 50), 12, MUTED);
+        y += 64;
     }
-    y += 13;
-    text("添加服务商", box(x, y, w, 28), 15, INK, true);
-    text("可编辑区域端点、协议和模型 ID", box(x + w - 280, y, 280, 28), 11, MUTED, false, false, 2);
-    y += 43;
-    int cols = w < 850 ? 3 : 4;
-    float cw = (w - 12 * (cols - 1)) / cols;
-    int i = 0;
+    y += 24;
+    text("服务商", box(x + 8, y, w, 30), 13, INK, true);
+    y += 38;
+    float rowStart = y, half = w / 2;
+    int index = 0;
     for (auto &p : presets) {
-        if (presetGroup != "all" && p["group"] != presetGroup)
+        if (p["id"] == "custom" || (!modelQuery.empty() &&
+            fold(s(p, "name") + s(p, "id")).find(fold(modelQuery)) == std::string::npos))
             continue;
-        if (!modelQuery.empty() &&
-            fold(s(p, "name") + s(p, "id")).find(fold(modelQuery)) == std::string::npos)
-            continue;
-        float xx = x + (i % cols) * (cw + 12), yy = y + (i / cols) * 81;
-        rect(box(xx, yy, cw, 69), WHITE, 12, LINE);
-        brand(p["id"], box(xx + 13, yy + 17, 33, 33));
-        text(p["name"], box(xx + 58, yy + 9, cw - 68, 27), 12, INK, true);
-        text(p["protocol"], box(xx + 58, yy + 36, cw - 68, 21), 10, MUTED);
-        hit(box(xx, yy, cw, 69), [this, p] { providerDialog(p["id"]); });
-        ++i;
+        float xx = x + index % 2 * half, yy = rowStart + index / 2 * 58;
+        brand(p["id"], box(xx + 8, yy + 15, 28, 28));
+        text(p["name"], box(xx + 50, yy + 7, half - 120, 27), 12, INK, true);
+        text(p["protocol"], box(xx + 50, yy + 30, half - 90, 20), 10, MUTED);
+        icon("add", xx + half - 30, yy + 20, 17, BLUE);
+        line(xx, yy + 58, xx + half, yy + 58, LINE, 1);
+        hit(box(xx, yy, half, 58), [this, p] { providerDialog(p["id"]); });
+        ++index;
     }
-    y += ((i + cols - 1) / cols) * 81;
+    float rowsHeight = ((index + 1) / 2) * 58.f;
+    if (index > 1)
+        line(x + half, rowStart, x + half, rowStart + rowsHeight, LINE, 1);
+    y += rowsHeight + 18;
     endScroll(y - (top - scroll));
 }
 void App::generationMenu() {
@@ -751,9 +813,9 @@ void App::generationMenu() {
           });
 }
 void App::generatePage(float x, float start, float w) {
-    float left = std::max(310.f, w * .39f), gap = 18, right = x + left + gap;
-    rect(box(x, start, left, height - start - 24), WHITE, 14, LINE);
-    rect(box(right, start, w - left - gap, height - start - 24), WHITE, 14, LINE);
+    float left = std::max(310.f, w * .39f), gap = 0, right = x + left;
+    line(right, start, right, height - 24, LINE, 1);
+    line(x, height - 82, x + w, height - 82, LINE, 1);
     std::string name = "选择模型连接";
     for (auto &p : providers)
         if (p["id"] == genProvider)
@@ -781,7 +843,7 @@ void App::generatePage(float x, float start, float w) {
     button(
         "生成 Skill", box(x + 18, height - 70, left - 36, 38), [this] { runGenerate(); }, 1, "generate",
         !busy() && !genProvider.empty());
-    text("SKILL.md", box(right + 18, start + 14, w - left - gap - 130, 32), 14, INK, true);
+    text("Skill 草稿", box(right + 18, start + 14, w - left - gap - 130, 32), 14, INK, true);
     button("更多", box(x + w - 90, start + 16, 72, 29), [this] { generationMenu(); }, 3, "", !busy());
     Rect preview = box(right + 18, start + 58, w - left - gap - 36, height - start - 146);
     if (busy()) {
@@ -803,108 +865,138 @@ void App::generatePage(float x, float start, float w) {
 void App::settings(float x, float start, float w) {
     beginScroll(box(x, start, w, height - start - 24));
     float y = start - scroll;
-    rect(box(x, y, w, 178), WHITE, 14, LINE);
-    icon("folder", x + 20, y + 20, 24);
-    text("工作范围", box(x + 58, y + 14, w - 80, 32), 16, INK, true);
-    text(projectPath.empty() ? "用户目录 · 尚未选择项目" : projectPath, box(x + 20, y + 57, w - 40, 30), 13,
-         BODY);
-    text(stats["last_scan"].is_number() ? "最近扫描 · " + timeText(stats["last_scan"])
-                                        : "选择项目后，可发现项目 Skills，并使用项目级部署。",
-         box(x + 20, y + 91, w - 40, 25), 11, MUTED);
-    button(
-        "选择项目", box(x + 20, y + 128, 112, 34),
-        [this] {
-            auto dir = choose(true);
-            if (!dir.empty()) {
-                store.setting("project", pathstr(dir));
-                refresh();
-                notice("项目目录已保存");
-            }
-        },
-        1, "folder");
-    button(
-        "打开目录", box(x + 144, y + 128, 112, 34), [this] { browse(projectPath); }, 0, "",
-        !projectPath.empty());
-    button(
-        "清除项目", box(x + 268, y + 128, 112, 34),
-        [this] {
-            store.setting("project", "");
-            store.setting("deploy_scope", "user");
+    const float labelX = x + 12, valueX = x + 140;
+    auto section = [&](const std::string &name) {
+        text(name, box(labelX, y, w - 24, 28), 13, INK, true);
+        y += 30;
+        line(x, y, x + w, y, LINE, 1);
+    };
+    section("工作与部署");
+    text("项目目录", box(labelX, y + 15, 112, 26), 12, BODY);
+    text(projectPath.empty() ? "未选择项目" : projectPath,
+         box(valueX, y + 10, w - 428, 38), 12, projectPath.empty() ? MUTED : INK,
+         false, true, 0, !projectPath.empty());
+    text(projectPath.empty() ? "当前使用用户级工作范围" : "项目 Skill 扫描与部署使用此目录",
+         box(valueX, y + 48, w - 428, 22), 11, MUTED);
+    button("选择项目", box(x + w - 274, y + 19, 98, 36), [this] {
+        auto dir = choose(true);
+        if (!dir.empty()) {
+            store.setting("project", pathstr(dir));
             refresh();
-            notice("已切换到用户级工作范围");
-        },
-        3, "", !projectPath.empty());
-    y += 196;
-    float cw = (w - 18) / 2;
-    rect(box(x, y, cw, 211), WHITE, 14, LINE);
-    text("数据与存储", box(x + 20, y + 14, cw - 40, 30), 16, INK, true);
-    text(pathstr(store.root), box(x + 20, y + 53, cw - 40, 46), 12, BODY, false, true);
-    text("占用 " + bytes(stats["data_bytes"]) + " · 去重节省 " + bytes(stats["saved_bytes"]),
-         box(x + 20, y + 105, cw - 40, 24), 12, MUTED);
-    button("打开数据目录", box(x + 20, y + 157, 140, 34), [this] { browse(pathstr(store.root)); }, 0);
-    button("复制路径", box(x + 172, y + 157, 100, 34), [this] { clipboard(pathstr(store.root)); }, 3);
-    float rx = x + cw + 18;
-    rect(box(rx, y, cw, 211), WHITE, 14, LINE);
-    text("部署与草稿", box(rx + 20, y + 14, cw - 40, 30), 16, INK, true);
-    auto aid = store.setting("deploy_agent");
-    std::string name = "尚未部署";
-    if (aid.is_string() && !aid.get<std::string>().empty()) {
-        try {
-            name = adapters.item(aid)["name"];
-        } catch (...) {
+            notice("项目目录已保存");
         }
+    }, 2, "folder");
+    button("打开", box(x + w - 166, y + 19, 70, 36), [this] { browse(projectPath); },
+           0, "", !projectPath.empty());
+    button("清除", box(x + w - 86, y + 19, 74, 36), [this] {
+        store.setting("project", "");
+        store.setting("deploy_scope", "user");
+        refresh();
+        notice("已切换到用户级工作范围");
+    }, 3, "", !projectPath.empty());
+    y += 76;
+    line(valueX, y, x + w, y, LINE, 1);
+
+    auto aid = store.setting("deploy_agent");
+    std::string name = "Codex";
+    if (aid.is_string() && !aid.get<std::string>().empty()) {
+        try { name = adapters.item(aid)["name"]; } catch (...) { name = "选择 Agent"; }
     }
-    text("最近 Agent · " + name, box(rx + 20, y + 52, cw - 40, 26), 12, BODY);
     auto scope = store.setting("deploy_scope");
-    text("默认范围 · " + std::string(scope == "project" ? "项目级" : "用户级"),
-         box(rx + 20, y + 84, cw - 40, 26), 12, BODY);
-    text("生成需求与草稿自动保存；可恢复生成前一版。", box(rx + 20, y + 119, cw - 40, 36), 11, MUTED, false,
-         true);
-    button(
-        "重置部署偏好", box(rx + 20, y + 157, 148, 34),
-        [this] {
-            store.setting("deploy_agent", "codex");
-            store.setting("deploy_scope", "user");
+    bool projectScope = scope.is_string() ? scope == "project" && !projectPath.empty() : !projectPath.empty();
+    text("部署偏好", box(labelX, y + 16, 112, 26), 12, BODY);
+    float agentWidth = std::min(240.f, w - 430);
+    auto agentAnchor = box(valueX, y + 14, agentWidth, 36);
+    button(name, agentAnchor, [this, agentAnchor] {
+        std::vector<Choice> options;
+        for (auto &agent : agents)
+            options.push_back({agent["id"], agent["name"], "", agent["id"]});
+        popup(std::move(options), [this](std::string id) {
+            store.setting("deploy_agent", id);
             invalidate();
-            notice("默认部署已重置为 Codex · 用户级");
-        },
-        0);
-    y += 233;
-    rect(box(x, y, w, 100), WHITE, 14, LINE);
-    text("凭据与配置保护", box(x + 20, y + 12, w - 40, 28), 15, INK, true);
-    text("API Key 由当前 Windows 用户加密保存。应用 Agent 配置前自动备份；原文件有外部改动时会停止覆盖。",
-         box(x + 20, y + 48, w - 40, 38), 12, BODY, false, true);
-    y += 121;
-    text("配置备份", box(x, y, w, 30), 16, INK, true);
-    text(std::to_string(backupRows.size()) + " 份 · 最近 30 份", box(x + w - 200, y, 200, 30), 11, MUTED,
-         false, false, 2);
-    y += 43;
+            notice("部署 Agent 偏好已保存");
+        }, agentAnchor);
+    }, 5, "down");
+    auto scopeAnchor = box(valueX + agentWidth + 12, y + 14, 128, 36);
+    button(projectScope ? "项目级" : "用户级", scopeAnchor, [this, scopeAnchor] {
+        popup({{"user", "用户级", "所有项目可用", ""},
+               {"project", "项目级", "仅当前项目使用", ""}}, [this](std::string scope) {
+            store.setting("deploy_scope", scope);
+            invalidate();
+            notice("部署范围偏好已保存");
+        }, scopeAnchor);
+    }, 5, "down", !projectPath.empty());
+    button("重置", box(x + w - 86, y + 14, 74, 36), [this] {
+        store.setting("deploy_agent", "codex");
+        store.setting("deploy_scope", "user");
+        invalidate();
+        notice("部署偏好已重置为 Codex 用户级");
+    }, 3);
+    text("仅作为下次部署的初始选择", box(valueX, y + 53, w - 164, 22), 11, MUTED);
+    y += 82;
+
+    section("本地数据");
+    text("存储位置", box(labelX, y + 14, 112, 26), 12, BODY);
+    text(display_path(store.root), box(valueX, y + 10, w - 360, 46), 12, INK, false, true, 0, true);
+    button("打开目录", box(x + w - 196, y + 15, 100, 36), [this] { browse(pathstr(store.root)); }, 0, "folder");
+    button("复制", box(x + w - 86, y + 15, 74, 36), [this] { clipboard(display_path(store.root)); }, 3);
+    y += 64;
+    line(valueX, y, x + w, y, LINE, 1);
+    text("数据状态", box(labelX, y + 14, 112, 26), 12, BODY);
+    text("占用 " + ui_bytes(stats["data_bytes"]) + "    去重节省 " + ui_bytes(stats["saved_bytes"]),
+         box(valueX, y + 10, 290, 28), 12, INK);
+    text(stats["last_scan"].is_number() ? "最近扫描 " + timeText(stats["last_scan"]) : "尚未扫描本机 Skill",
+         box(valueX + 300, y + 10, w - 452, 28), 11, MUTED, false, false, 2);
+    text("密钥由当前 Windows 用户加密保存", box(valueX, y + 40, w - 430, 22), 11, MUTED);
+    button("占用明细", box(x + w - 212, y + 36, 96, 32), [this] { storageDialog(); }, 3);
+    button("整理空间", box(x + w - 108, y + 36, 96, 32), [this] {
+        cancelJob = {};
+        job([this] { return store.compact(); }, [this](J result) {
+            refresh();
+            notice(result.value("checkpointed", false) ? "空间已整理  回收 " + ui_bytes(result["reclaimed"])
+                                                     : "已整理数据库  日志正被其他窗口使用稍后自动回收");
+        }, "整理本地空间");
+    }, 2, "", !busy());
+    y += 72;
+
+    text("配置备份", box(labelX, y, 130, 28), 13, INK, true);
+    text("最近 " + std::to_string(backupRows.size()) + " 份", box(x + w - 130, y, 118, 28), 11, MUTED, false, false, 2);
+    y += 28;
+    text("应用配置前自动备份  恢复时检查外部修改", box(labelX, y, w - 24, 24), 11, MUTED);
+    y += 28;
+    line(x, y, x + w, y, LINE, 1);
     if (backupRows.empty()) {
-        rect(box(x, y, w, 77), WHITE, 12, LINE);
-        text("应用配置后，备份会显示在这里。", box(x + 20, y + 17, w - 40, 38), 12, MUTED);
-        y += 92;
+        icon("folder", labelX + 2, y + 14, 20, MUTED);
+        text("暂无备份", box(labelX + 32, y + 5, 110, 28), 12, BODY);
+        text("应用 Agent 模型配置后会自动保存在这里", box(labelX + 142, y + 5, w - 166, 28), 11, MUTED);
+        y += 48;
     }
     for (auto &b : backupRows) {
-        rect(box(x, y, w, 76), WHITE, 12, LINE);
-        text(b["id"], box(x + 18, y + 10, w - 150, 25), 12, INK, true);
-        text(b["path"], box(x + 18, y + 40, w - 150, 22), 11, MUTED);
-        button(
-            "恢复", box(x + w - 102, y + 22, 80, 32),
-            [this, b] {
-                if (confirm("恢复配置", "恢复备份中的配置？若应用后存在外部修改，将停止恢复。")) {
-                    adapters.restore(b["id"]);
-                    refresh();
-                    notice("已恢复原配置");
-                }
-            },
-            0);
-        y += 88;
+        std::string when = "";
+        try {
+            auto id = b["id"].get<std::string>();
+            auto at = id.find('-');
+            if (at != std::string::npos)
+                when = timeText(std::stoull(id.substr(0, at)) / 1000000.0);
+        } catch (...) {}
+        text(display_path(path(b["path"]).filename()), box(labelX, y + 5, w - 310, 26), 12, INK, true, false, 0, true);
+        text(b["path"], box(labelX, y + 30, w - 128, 23), 11, MUTED, false, false, 0, true);
+        text(when, box(x + w - 284, y + 5, 180, 26), 11, MUTED, false, false, 2);
+        button("恢复", box(x + w - 86, y + 11, 74, 34), [this, b] {
+            if (confirm("恢复配置", "恢复备份中的配置 若应用后存在外部修改将停止恢复")) {
+                adapters.restore(b["id"]);
+                refresh();
+                notice("已恢复原配置");
+            }
+        }, 0);
+        y += 62;
+        line(x, y, x + w, y, LINE, 1);
     }
-    rect(box(x, y, w, 82), SOFT, 12);
-    text("快捷键", box(x + 18, y + 10, w - 36, 25), 13, INK, true);
-    text("Ctrl K  全局搜索     Ctrl F  当前页搜索     Ctrl 1–6  切换页面     F5  刷新",
-         box(x + 18, y + 39, w - 36, 26), 11, BODY);
-    y += 100;
+    y += 16;
+    text("快捷键", box(labelX, y, 112, 26), 11, MUTED);
+    text("Ctrl K 或 Ctrl F  搜索    Ctrl 1 到 6  切换页面    F5  刷新",
+         box(valueX, y, w - 164, 26), 11, MUTED);
+    y += 36;
     endScroll(y - (start - scroll));
 }
 void App::changed(int id) {
@@ -927,6 +1019,22 @@ void App::changed(int id) {
         return;
     }
     if (id == -2) {
+        if (page >= 1 && page <= 3) {
+            auto next = trim(value(90));
+            if (page == 1) {
+                query = next;
+                offset = 0;
+                selection.clear();
+                skillRows = store.list(query, scope == 1 ? "managed" : scope == 2 ? "external" :
+                                              scope == 3 ? "favorites" : "all", category, 50, 0, skillSort);
+            } else if (page == 2)
+                agentQuery = next;
+            else
+                modelQuery = next;
+            scroll = 0;
+            invalidate();
+            return;
+        }
         auto next = trim(value(90));
         if (globalQuery.empty() && !next.empty() && page == 4) {
             prompt = value(110);
@@ -991,8 +1099,8 @@ void App::key(WPARAM w) {
     if ((GetKeyState(VK_CONTROL) & 0x8000) && w == 'K')
         commandPalette();
     else if ((GetKeyState(VK_CONTROL) & 0x8000) && w == 'F') {
-        if (edits.count(100) && IsWindowVisible(edits[100]))
-            SetFocus(edits[100]);
+        if (edits.count(90))
+            SetFocus(edits[90]);
     } else if (w == VK_F5)
         guard([this] {
             refresh();
@@ -1030,8 +1138,9 @@ void App::scan() {
         [this](J r) {
             refresh();
             std::ostringstream message;
-            message << "扫描完成 · 更新 " << r["changed"] << " 个 Skill · " << std::fixed
-                    << std::setprecision(1) << r["ms"].get<double>() << " ms";
+            message << "扫描完成  更新 " << r["changed"] << "  未变化 " << r.value("unchanged", 0)
+                    << "  移除失效索引 " << r.value("removed", 0) << "  用时 "
+                    << (int)r["ms"].get<double>() << " ms";
             notice(message.str());
             if (!r["warnings"].empty()) {
                 std::string details;
@@ -1089,10 +1198,9 @@ void App::searchResults(float x, float start, float w) {
                    const std::string &categoryName = "") {
         if (!firstSearchResult)
             firstSearchResult = action;
-        rect(box(x, y, w, 78), WHITE, 12, LINE);
+        line(x, y, x + w, y, LINE, 1);
         if (brandName.empty()) {
             auto visual = skill_visual(categoryName);
-            rect(box(x + 13, y + 18, 38, 42), visual.fill, 11);
             icon(visual.icon, x + 20, y + 27, 24, visual.ink);
         } else
             brand(brandName, box(x + 15, y + 20, 37, 37));
@@ -1102,7 +1210,7 @@ void App::searchResults(float x, float start, float w) {
         button("打开", box(x + w - 92, y + 23, 72, 32), action, 0);
         if (deploy)
             button("部署", box(x + w - 177, y + 23, 72, 32), deploy, 2);
-        y += 89;
+        y += 78;
         ++count;
     };
     if (!globalSkills.empty()) {
@@ -1152,7 +1260,6 @@ void App::searchResults(float x, float start, float w) {
         row(p["name"], s(p, "base_url"), id, [this, id] { providerDialog(id); });
     }
     if (!count) {
-        rect(box(x, y, w, 150), WHITE, 14, LINE);
         text("没有匹配结果", box(x, y + 30, w, 36), 17, INK, true, false, 1);
         text("尝试名称的一部分、英文名称或中文关键词。", box(x, y + 73, w, 30), 12, MUTED, false, false, 1);
         y += 165;

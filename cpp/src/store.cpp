@@ -248,6 +248,7 @@ Store::Store(fs::path p) : root(fs::absolute(p).lexically_normal()), db(root / "
     }
     db.exec(R"SQL(
 PRAGMA journal_mode=WAL;
+PRAGMA journal_size_limit=262144;
 CREATE TABLE IF NOT EXISTS blobs(hash TEXT PRIMARY KEY,content TEXT NOT NULL,bytes INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS skills(id TEXT PRIMARY KEY,name TEXT,title TEXT,description TEXT,category TEXT,source TEXT,origin TEXT UNIQUE,content_hash TEXT,fingerprint TEXT,managed INTEGER,enabled INTEGER DEFAULT 1,favorite INTEGER DEFAULT 0,modified REAL);
 CREATE TABLE IF NOT EXISTS revisions(skill_id TEXT,hash TEXT,created REAL,PRIMARY KEY(skill_id,hash));
@@ -293,7 +294,8 @@ J Store::setting(const std::string &k) {
 }
 void Store::setting(const std::string &k, const J &v) {
     std::lock_guard lock(mutex);
-    db.run("INSERT OR REPLACE INTO settings VALUES(?,?)", {k, v.dump()});
+    db.run("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value "
+           "WHERE settings.value<>excluded.value", {k, v.dump()});
 }
 void Store::event(const std::string &k, const std::string &t, const std::string &d) {
     std::lock_guard lock(mutex);
@@ -352,7 +354,7 @@ J Store::skill(const std::string &id) {
     return s;
 }
 J Store::list(const std::string &q, const std::string &scope, const std::string &category, int limit,
-              int offset) {
+              int offset, const std::string &sort) {
     std::lock_guard lock(mutex);
     std::string where = "1=1";
     J args = J::array();
@@ -398,8 +400,16 @@ J Store::list(const std::string &q, const std::string &scope, const std::string 
     auto count = db.query("SELECT count(*) AS total FROM skills s WHERE " + where, args)[0]["total"];
     args.push_back(std::clamp(limit, 1, 100));
     args.push_back(std::max(offset, 0));
+    const std::map<std::string, std::string> orders = {
+        {"favorites", "favorite DESC,managed DESC,modified DESC,s.id"},
+        {"recent", "modified DESC,s.id"},
+        {"name", "title COLLATE NOCASE,s.id"},
+        {"category", "category COLLATE NOCASE,title COLLATE NOCASE,s.id"}};
+    auto order = orders.find(sort);
+    if (order == orders.end())
+        throw std::runtime_error("排序方式无效");
     auto rows = db.query("SELECT s.*,b.bytes FROM skills s JOIN blobs b ON b.hash=s.content_hash WHERE " +
-                             where + " ORDER BY favorite DESC,managed DESC,modified DESC LIMIT ? OFFSET ?",
+                             where + " ORDER BY " + order->second + " LIMIT ? OFFSET ?",
                          args);
     return {{"items", rows},
             {"total", count},
@@ -408,11 +418,16 @@ J Store::list(const std::string &q, const std::string &scope, const std::string 
 J Store::scan(const std::vector<std::pair<std::string, fs::path>> &roots) {
     cancel_scan = false;
     auto started = std::chrono::steady_clock::now();
+    auto pathKey = [](const std::string &origin) {
+        auto key = wide(origin);
+        std::transform(key.begin(), key.end(), key.begin(), towlower);
+        return utf8(key);
+    };
     std::map<std::string, J> cache;
     {
         std::lock_guard lock(mutex);
         for (auto &row : db.query("SELECT id,origin,fingerprint FROM skills WHERE managed=0"))
-            cache[row["origin"]] = row;
+            cache[pathKey(row["origin"])] = row;
     }
     J pending = J::array(), warnings = J::array();
     std::set<std::string> visited;
@@ -444,7 +459,7 @@ J Store::scan(const std::vector<std::pair<std::string, fs::path>> &roots) {
                         auto fp =
                             "cpp:" + std::to_string(fs::last_write_time(file).time_since_epoch().count()) +
                             ":" + std::to_string(fs::file_size(file));
-                        auto old = cache.find(origin);
+                        auto old = cache.find(pathKey(origin));
                         if (old != cache.end() && old->second["fingerprint"] == fp)
                             continue;
                         auto text = read(file, 512 * 1024);
@@ -485,7 +500,7 @@ J Store::scan(const std::vector<std::pair<std::string, fs::path>> &roots) {
     std::vector<std::string> missing;
     for (auto &[origin, row] : cache) {
         std::error_code ec;
-        if (!fs::exists(path(origin), ec) && !ec)
+        if (!fs::exists(path(row["origin"]), ec) && !ec)
             missing.push_back(origin);
     }
     if (cancel_scan)
@@ -500,17 +515,19 @@ J Store::scan(const std::vector<std::pair<std::string, fs::path>> &roots) {
                "skills(id,name,title,description,category,source,origin,content_hash,fingerprint,managed,"
                "modified) VALUES(?,?,?,?,?,?,?,?,?,0,?) ON CONFLICT(id) DO UPDATE SET "
                "name=excluded.name,title=excluded.title,description=excluded.description,content_hash="
-               "excluded.content_hash,fingerprint=excluded.fingerprint,modified=excluded.modified",
+               "excluded.content_hash,fingerprint=excluded.fingerprint,category=excluded.category,source=excluded.source,modified=excluded.modified",
                {id, row["name"], row["name"], row["description"], row["category"], row["source"],
                 row["origin"], row["hash"], row["fingerprint"], now()});
         index(id);
     }
+    size_t removed = 0;
     for (auto &origin : missing) {
         auto id = cache.at(origin)["id"];
         if (db.query("SELECT 1 FROM deployments WHERE skill_id=? LIMIT 1", {id}).empty()) {
             db.run("DELETE FROM skill_fts WHERE rowid=(SELECT rowid FROM skills WHERE id=? AND managed=0)",
                    {id});
             db.run("DELETE FROM skills WHERE id=? AND managed=0", {id});
+            ++removed;
         }
     }
     db.exec("DELETE FROM blobs WHERE hash NOT IN (SELECT content_hash FROM skills) AND hash NOT IN (SELECT "
@@ -518,7 +535,9 @@ J Store::scan(const std::vector<std::pair<std::string, fs::path>> &roots) {
     tx.commit();
     scan_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     setting("last_scan", now());
-    return {{"changed", pending.size()}, {"warnings", warnings}, {"ms", scan_ms}};
+    checkpoint();
+    return {{"changed", pending.size()}, {"removed", removed}, {"unchanged", visited.size() - pending.size()},
+            {"found", visited.size()}, {"warnings", warnings}, {"ms", scan_ms}};
 }
 J Store::import_skill(fs::path p) {
     std::lock_guard lock(mutex);
@@ -801,6 +820,40 @@ void Store::export_zip(const std::string &id, fs::path out) {
     u16(zip, 0);
     atomic_write(out, zip);
 }
+bool Store::checkpoint() {
+    std::lock_guard lock(mutex);
+    // Other processes may hold a read snapshot. Do not wait on the UI's mutex.
+    sqlite3_busy_timeout(db.db, 0);
+    int rc = sqlite3_wal_checkpoint_v2(db.db, "main", SQLITE_CHECKPOINT_TRUNCATE, nullptr, nullptr);
+    sqlite3_busy_timeout(db.db, 15000);
+    if (rc != SQLITE_OK && rc != SQLITE_BUSY && rc != SQLITE_LOCKED)
+        throw std::runtime_error("本地数据库日志回收失败");
+    return rc == SQLITE_OK;
+}
+J Store::compact() {
+    std::lock_guard lock(mutex);
+    auto bytesOnDisk = [&] {
+        uint64_t n = 0;
+        for (auto suffix : {"", "-wal"}) {
+            std::error_code ec;
+            auto size = fs::file_size(path(pathstr(root / "agentdock.db") + suffix), ec);
+            if (!ec) n += size;
+        }
+        return n;
+    };
+    auto before = bytesOnDisk();
+    {
+        Tx tx(db);
+        db.exec("DELETE FROM blobs WHERE hash NOT IN (SELECT content_hash FROM skills) "
+                "AND hash NOT IN (SELECT hash FROM revisions)");
+        db.exec("INSERT INTO skill_fts(skill_fts) VALUES('optimize')");
+        tx.commit();
+    }
+    db.exec("VACUUM");
+    bool complete = checkpoint();
+    auto after = bytesOnDisk();
+    return {{"reclaimed", before > after ? before - after : 0}, {"checkpointed", complete}};
+}
 J Store::stats() {
     std::lock_guard lock(mutex);
     auto r = db.query("SELECT count(*) AS total,coalesce(sum(managed),0) AS "
@@ -810,6 +863,7 @@ J Store::stats() {
     r["scan_ms"] = scan_ms;
     r["data_bytes"] = storage_bytes.load();
     r["storage_ready"] = storage_ready.load();
+    r["storage_breakdown"] = storage_breakdown;
     auto b =
         db.query(
               "SELECT coalesce(sum(bytes),0) AS n FROM blobs WHERE hash IN (SELECT content_hash FROM skills)")
@@ -824,6 +878,8 @@ J Store::stats() {
 }
 uint64_t Store::measure_storage(std::atomic<bool> &cancel) {
     uint64_t total = 0;
+    J groups = {{"database", 0ull}, {"journal", 0ull}, {"resources", 0ull},
+                {"backups", 0ull}, {"jobs", 0ull}, {"other", 0ull}};
     std::error_code ec;
     for (fs::recursive_directory_iterator i(root, fs::directory_options::skip_permission_denied, ec), end;
          i != end && !cancel; i.increment(ec)) {
@@ -838,12 +894,22 @@ uint64_t Store::measure_storage(std::atomic<bool> &cancel) {
         }
         if (!(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
             auto size = i->file_size(ec);
-            if (!ec)
+            if (!ec) {
                 total += size;
+                auto relative = i->path().lexically_relative(root);
+                auto first = pathstr(*relative.begin());
+                auto group = first == "agentdock.db" ? "database"
+                           : first == "agentdock.db-wal" || first == "agentdock.db-shm" ? "journal"
+                           : first == "resources" ? "resources" : first == "backups" ? "backups"
+                           : first == "install-jobs" || first == "install-logs" ? "jobs" : "other";
+                groups[group] = groups[group].get<uint64_t>() + size;
+            }
             ec.clear();
         }
     }
     if (!cancel) {
+        std::lock_guard lock(mutex);
+        storage_breakdown = std::move(groups);
         storage_bytes = total;
         storage_ready = true;
     }

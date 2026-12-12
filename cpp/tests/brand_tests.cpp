@@ -47,7 +47,7 @@ int brand_tests() {
             throw std::runtime_error("Brand resource provenance hash mismatch: " + name);
         ComPtr<IStream> stream;
         stream.Attach(SHCreateMemStream((const BYTE *)raw.data(), (UINT)raw.size()));
-        if (name == "crush" || name == "glm" || name == "doubao" || name == "baidu" || name == "zcode") {
+        if (name == "glm" || name == "antigravity" || name == "zcode") {
             ComPtr<IWICImagingFactory> wic;
             checked(
                 CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)),
@@ -55,15 +55,9 @@ int brand_tests() {
             ComPtr<IWICBitmapDecoder> decoder;
             checked(
                 wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &decoder),
-                "official Crush PNG");
-            if (name == "baidu") {
-                ComPtr<IWICBitmapFrameDecode> frame;
-                checked(decoder->GetFrame(0, &frame), "Wenxin frame");
-                UINT width = 0, height = 0;
-                checked(frame->GetSize(&width, &height), "Wenxin size");
-                if (width != 186 || height != 63)
-                    throw std::runtime_error("Wenxin is not the verified official waveform asset");
-            }
+                "brand PNG: " + name);
+            ComPtr<IWICBitmapFrameDecode> frame;
+            checked(decoder->GetFrame(0, &frame), "brand PNG frame: " + name);
             ++count;
             continue;
         }

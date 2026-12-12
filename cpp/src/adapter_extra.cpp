@@ -261,7 +261,7 @@ J Adapters::capabilities(const std::string &id) {
                   id == "workbuddy" || id == "factory" || id == "cline" || id == "kimi" || id == "roo" ||
                   id == "harness" || id == "crush" || id == "zcode";
     bool launch = id == "copilot" || id == "openhands";
-    bool select = id == "cursor" || id == "gemini" || id == "kiro";
+    bool select = id == "cursor" || id == "gemini" || id == "kiro" || id == "antigravity";
     return {
         {"models", native   ? "native"
                    : launch ? "launch-profile"
@@ -269,7 +269,8 @@ J Adapters::capabilities(const std::string &id) {
         {"configure", native || launch},
         {"default", (native && id != "workbuddy" && id != "codebuddy") || launch || select},
         {"note",
-         id == "cursor" ? "默认项与备选 ID 保存为管理器启动档案；通过 agent --model 生效，账号决定可用模型。"
+         id == "antigravity" ? "CLI 默认模型写入官方 settings 配置  填写 agy models 提供的模型名称  桌面模型在原应用选择"
+         : id == "cursor" ? "默认项与备选 ID 保存为管理器启动档案；通过 agent --model 生效，账号决定可用模型。"
          : id == "workbuddy" || id == "codebuddy"
              ? "可添加自定义模型列表；默认模型请在原工具 /model 或模型设置中选择。"
          : id == "zcode"   ? "支持 ZCode 3.16 的供应商、模型列表与默认项；旧配置请先在新版完成迁移。"
@@ -593,6 +594,9 @@ J Adapters::preview_default(const std::string &id, const std::string &model) {
         object["models"] = ids;
         object["model"] = model;
         text = object.dump(2, ' ', false) + "\n";
+    } else if (id == "antigravity") {
+        auto object = readObject(file);
+        text = patch_json(raw, "model", model);
     } else if (id == "gemini") {
         auto object = readObject(file);
         auto selected = object.value("model", J::object());

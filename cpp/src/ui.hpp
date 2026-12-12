@@ -1,6 +1,7 @@
 #pragma once
 #include "core.hpp"
 #include "text_scroll.hpp"
+#include "ui_text.hpp"
 #include <condition_variable>
 #include <d2d1_3.h>
 #include <d3d11.h>
@@ -19,10 +20,13 @@ inline Rect box(float x, float y, float w, float h) {
 inline D2D1_COLOR_F color(unsigned rgb, float alpha = 1) {
     return D2D1::ColorF(rgb, alpha);
 }
-inline constexpr unsigned INK = 0x182B46, BODY = 0x46617F, MUTED = 0x7B91AD, BLUE = 0x3478F6, SOFT = 0xEAF3FF,
-                          BG = 0xF5F9FF, LINE = 0xE1EBF7, WHITE = 0xFFFFFF, GREEN = 0x179D87, RED = 0xDD5B6C;
+inline constexpr unsigned INK = 0x1D2B3D, BODY = 0x526176, MUTED = 0x778598, BLUE = 0x2563EB, SOFT = 0xEAF1FF,
+                          BG = 0xFFFFFF, LINE = 0xE8EDF2, WHITE = 0xFFFFFF, GREEN = 0x0F8588, RED = 0xD45568,
+                          TEAL = 0x0F8588, TINT = 0xE8F5F4, NAV = 0xF0F5FA;
+bool message_dialog(HWND, const std::string &, const std::string &, bool question = false);
 struct Choice {
     std::string id, name, note, brand;
+    bool literalName = false;
 };
 class Window {
   public:
@@ -44,7 +48,7 @@ class Window {
     void rect(Rect, unsigned, float radius = 0, unsigned border = 0);
     void line(float, float, float, float, unsigned, float weight = 1.5f);
     void text(const std::string &, Rect, float size = 14, unsigned c = INK, bool bold = false,
-              bool wrap = false, int align = 0);
+              bool wrap = false, int align = 0, bool verbatim = false);
     void icon(const std::string &, float x, float y, float size = 20, unsigned c = BLUE);
     void brand(const std::string &, Rect);
     void button(const std::string &, Rect, std::function<void()>, int style = 0,
@@ -172,6 +176,7 @@ class Form : public Window {
         std::function<void(Form &)> fn;
         int style;
         bool enabled = true;
+        int placement = 0;
     };
     std::vector<Action> actions;
     std::function<void(Form &, const std::string &)> onChange;
@@ -216,8 +221,11 @@ class App : public Window {
 
   private:
     int page = 0, offset = 0, scope = 0;
+    float pageScroll[6]{};
+    std::string pageSelection[6];
+    std::string skillSort = "favorites";
     bool detectedOnly = false;
-    std::string category = "all", selection, query, presetGroup = "all", agentQuery, modelQuery;
+    std::string category = "all", selection, query, agentQuery, modelQuery;
     J agents, providers, presets, stats, skillRows, recentRows, backupRows;
     std::string projectPath;
     std::string globalQuery;
@@ -226,6 +234,7 @@ class App : public Window {
     std::string draft, prompt, genProvider;
     J generationOptions = J::object();
     std::string expandedAgent, agentModel, agentProvider, agentDefaultInput;
+    bool agentPrograms = false;
     std::string installingAgent;
     bool cancellingInstall = false;
     J agentState, agentPreview;
@@ -254,13 +263,14 @@ class App : public Window {
     void modelsPage(float, float, float);
     void generatePage(float, float, float);
     void settings(float, float, float);
+    void storageDialog();
     void importDialog();
     void skillDialog(const std::string &id = "", const std::string &content = "");
     void deployDialog(const std::string &);
     void exportSkill(const std::string &, Window *parent = nullptr);
     void agentDialog(const std::string &);
     void installationAction(const std::string &, bool remove = false);
-    void providerDialog(const std::string &vendor = "custom", const std::string &id = "");
+    void providerDialog(const std::string &vendor, const std::string &id = "");
     void configDialog(const std::string &, const std::string &);
     void commandPalette();
     void searchResults(float, float, float);

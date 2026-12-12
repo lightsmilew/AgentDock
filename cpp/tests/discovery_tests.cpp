@@ -44,7 +44,8 @@ int discovery_tests(Store &st, Models &models, Adapters &adapters, const fs::pat
           "missing InstallLocation falls back to uninstall root");
     check(paths_from_registration("cursor", {{"location", pathstr(root / "missing")}})["desktop"] == "",
           "nonexistent locations do not imply installation");
-    for (auto &agent : adapters.catalog) {
+    auto shipped = resource_json(100)["agents"];
+    for (auto &agent : shipped) {
         auto command = agent.value("cli", ""), id = agent["id"].get<std::string>();
         if (command.empty())
             continue;
@@ -54,7 +55,8 @@ int discovery_tests(Store &st, Models &models, Adapters &adapters, const fs::pat
         check(path(result["cli"]) == folder / "bin" / path(command + ".cmd"),
               "each CLI adapter can resolve a custom installation root");
     }
-    for (auto &[id, filename] : std::map<std::string, std::string>{{"workbuddy", "WorkBuddy.exe"},
+    for (auto &[id, filename] : std::map<std::string, std::string>{{"antigravity", "Antigravity.exe"},
+                                                                   {"workbuddy", "WorkBuddy.exe"},
                                                                    {"windsurf", "Windsurf.exe"},
                                                                    {"trae", "Trae.exe"},
                                                                    {"kiro", "Kiro.exe"},
@@ -126,6 +128,8 @@ int discovery_tests(Store &st, Models &models, Adapters &adapters, const fs::pat
     check(path(found["qwen"]["cli"]) == search / "odd/path/qwen.cmd",
           "disk search finds CLI outside known folders");
     check(!found.contains("amp"), "disk search does not treat an unrelated same-name script as installed");
+    check(!search_agent_files(shipped, {search}, cancel).contains("qwen"),
+          "production disk discovery excludes retired CLI adapters");
     auto mock = search / "unverified/gemini.cmd";
     atomic_write(mock, "@echo off\r\nnode \"%~dp0node_modules\\@google\\gemini-cli\\cli.js\" %*\r\n");
     atomic_write(mock.parent_path() / "node_modules/@google/gemini-cli/package.json",

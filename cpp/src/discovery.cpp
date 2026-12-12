@@ -16,6 +16,7 @@ namespace ad {
 namespace {
 using Microsoft::WRL::ComPtr;
 const std::map<std::string, std::vector<std::wstring>> names = {
+    {"antigravity", {L"Antigravity", L"Google Antigravity"}},
     {"codex", {L"Codex"}},
     {"claude", {L"Claude Code", L"Claude"}},
     {"harness", {L"DeepSeek Harness"}},
@@ -38,6 +39,7 @@ const std::map<std::string, std::vector<std::wstring>> names = {
     {"zcode", {L"ZCode"}},
     {"vscode", {L"Microsoft Visual Studio Code", L"Visual Studio Code"}}};
 const std::map<std::string, std::vector<std::wstring>> desktopFiles = {
+    {"antigravity", {L"Antigravity.exe", L"Antigravity IDE.exe"}},
     {"codex", {L"ChatGPT.exe", L"Codex.exe"}},
     {"claude", {L"Claude.exe"}},
     {"harness", {L"DeepSeek Harness.exe"}},
@@ -622,7 +624,7 @@ void Adapters::locate(const std::string &id, const fs::path &p) {
     bool isDesktop =
              desktopName(id, p) && (id != "claude" && id != "codex" && id != "opencode" || branded(id, p)),
          isCli = (extension == L".exe" || extension == L".cmd" || extension == L".bat") &&
-                 (lower(p.stem().wstring()) == lower(wide(cli(id))) ||
+                 (lower(p.stem().wstring()) == lower(wide(item(id).value("cli", ""))) ||
                   (id == "cursor" && lower(p.stem().wstring()) == L"cursor-agent")) &&
                  valid_agent_executable(id, p);
     if (!isDesktop && !isCli)

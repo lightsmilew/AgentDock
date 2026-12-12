@@ -171,7 +171,15 @@ J removal_files(const std::string &id, const fs::path &home, const fs::path &cli
                 return;
         result["files"].push_back({{"path", display_path(absolute)}, {"kind", kind}, {"data", data}});
     };
-    if (id == "cursor") {
+    if (id == "antigravity") {
+        auto binary = local(home, "LOCALAPPDATA", "AppData/Local") / "agy/bin/agy.exe";
+        if (present(binary) && !cli.empty() && key(cli) == key(binary))
+            append(binary, "antigravity-cli");
+        if (full) {
+            append(home / ".gemini/antigravity-cli", "antigravity-cli-data", true);
+            append(local(home, "APPDATA", "AppData/Roaming") / "Antigravity", "antigravity-app-data", true);
+        }
+    } else if (id == "cursor") {
         std::vector<fs::path> roots;
         add(roots, local(home, "LOCALAPPDATA", "AppData/Local") / "cursor-agent");
         if (!cli.empty() && (key(home) == key(path(env("USERPROFILE"))) || inside(cli, home))) {
